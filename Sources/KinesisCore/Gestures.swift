@@ -46,6 +46,11 @@ public struct BandEvent: Sendable {
         case inferenceFrame(BandInferenceSample)
         case inferenceConfiguration(Data)
         case modelCaptureState(BandModelCaptureStatus)
+        /// What the band said about itself while connecting. Holds its serial: never log it.
+        case deviceInfo(BandDeviceInfo)
+        /// The Bluetooth firmware revision (0x2A26), for a band whose own info doesn't arrive.
+        case firmwareRevision(String)
+        case firmwareUpdate(FirmwareProgress)
         /// The input channel read is waiting on a system Bluetooth pairing request.
         case systemPairingPending
     }

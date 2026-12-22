@@ -23,6 +23,10 @@ struct BandPage: View {
                                  select: { model.selectHand($0) }, label: "Band hand")
                             .disabled(!model.canChangeHand)
                     }
+                    OpenRow(title: "firmware", detail: model.firmwareText) {
+                        Button("check for updates…") { model.firmware.open() }.buttonStyle(KinesisButtonStyle())
+                            .disabled(model.deviceInfo == nil)
+                    }
                 }.reveal(1)
             }
             VStack(alignment: .leading, spacing: 4) {

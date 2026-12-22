@@ -31,9 +31,16 @@ protocol BandConnection: AnyObject {
     func restartMotionStreams()
     func setModelCaptureEnabled(_ enabled: Bool) throws
     func recoverNormalModelMode() throws
+    func startFirmwareUpdate(_ plan: FirmwarePlan, rehearse: Bool) throws
+    /// Stops an update that isn't installing yet. The band drops what it received.
+    func cancelFirmwareUpdate() throws
 }
 
 extension BandConnection {
+    func startFirmwareUpdate(_ plan: FirmwarePlan, rehearse: Bool) throws {
+        throw KinesisError(message: "This connection can't update a band")
+    }
+    func cancelFirmwareUpdate() throws {}
     func recoverNormalModelMode() throws {
         throw KinesisError(message: "This connection does not support band model recovery")
     }
@@ -90,11 +97,15 @@ final class NativeBandConnection: NSObject, BandConnection,
     private var identityRejected: Set<String> = []
     private var lease: Int32 = -1
     private var activity: NSObjectProtocol?
+    /// Keeps the Mac from falling asleep in the middle of an update.
+    private var updateActivity: NSObjectProtocol?
     private let log = Logger(subsystem: "local.kinesis-hub", category: "bluetooth")
     private let serviceID = CBUUID(string: "FEB8")
     private let psmID = CBUUID(string: "2D41DA7C-82B6-42AA-B34E-E2E01DF8CC1A")
     private let batteryServiceID = CBUUID(string: "180F")
     private let batteryID = CBUUID(string: "2A19")
+    private let informationServiceID = CBUUID(string: "180A")
+    private let revisionID = CBUUID(string: "2A26")
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
     func start(_ operation: BandOperation, onEvent: @escaping (BandEvent) -> Void,
@@ -197,6 +208,33 @@ final class NativeBandConnection: NSObject, BandConnection,
         try session.recoverNormalModelMode(at: now)
     }
 
+    func startFirmwareUpdate(_ plan: FirmwarePlan, rehearse: Bool) throws {
+        guard let session, !stopping, !disconnecting, !stopAfterModelCapture else {
+            throw KinesisError(message: "Connect the band before updating it.")
+        }
+        let result = try session.startFirmwareUpdate(plan, rehearse: rehearse, at: now)
+        log.notice("Band update \(rehearse ? "rehearsal " : "", privacy: .public)to \(plan.version, privacy: .public) started: \(plan.firmware.count, privacy: .public) firmware bytes, \(plan.models?.count ?? 0, privacy: .public) model bytes")
+        updateActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
+                                                               reason: "Update the Neural Band")
+        try deliver(result)
+    }
+
+    func cancelFirmwareUpdate() throws {
+        guard let session, !stopping, !disconnecting else { return }
+        try deliver(session.cancelFirmwareUpdate(at: now))
+    }
+
+    private func deliver(_ result: (outgoing: Data, events: [BandEvent])) throws {
+        outgoing.append(result.outgoing)
+        for event in result.events { emit(event) }
+        try flushOutput()
+    }
+
+    private func endUpdateActivity() {
+        if let updateActivity { ProcessInfo.processInfo.endActivity(updateActivity) }
+        updateActivity = nil
+    }
+
     func restartMotionStreams() {
         guard let session, !stopping, !disconnecting else { return }
         do {
@@ -259,6 +297,13 @@ final class NativeBandConnection: NSObject, BandConnection,
             if session?.rawEMGFrames == 1 { log.notice("First EMG sensor payload received") }
         case .motionStreams(let streams, let after, let accepted):
             log.notice("Motion streams gyro \(streams.gyro, privacy: .public), orientation \(streams.orientation, privacy: .public); band answered after \(after, privacy: .public)s, as asked: \(accepted, privacy: .public)")
+        case .deviceInfo(let info):
+            log.notice("Band firmware \(info.version, privacy: .public), revision \(info.revision, privacy: .public)")
+        case .firmwareUpdate(let progress):
+            if let outcome = progress.outcome {
+                log.notice("Band update ended: \(String(describing: outcome), privacy: .public)")
+                endUpdateActivity()
+            }
         default: break
         }
         onEvent?(event)
@@ -303,6 +348,7 @@ final class NativeBandConnection: NSObject, BandConnection,
                 for event in result.events { emit(event) }
                 try flushOutput()
             } catch { fail(error); return }
+            do { try deliver(session.flushFirmware(at: now)) } catch { fail(error); return }
             if stopAfterModelCapture, !session.modelCaptureActive {
                 stopAfterModelCapture = false
                 stop()
@@ -397,7 +443,7 @@ final class NativeBandConnection: NSObject, BandConnection,
         stage = "discovering services"
         emit(BandEvent(.preparing))
         peripheral.delegate = self
-        peripheral.discoverServices([serviceID, batteryServiceID])
+        peripheral.discoverServices([serviceID, batteryServiceID, informationServiceID])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -420,7 +466,8 @@ final class NativeBandConnection: NSObject, BandConnection,
         log.info("Band services discovered")
         stage = "discovering characteristics"
         for service in services {
-            peripheral.discoverCharacteristics(service.uuid == serviceID ? [psmID] : [batteryID], for: service)
+            let wanted = [serviceID: psmID, batteryServiceID: batteryID, informationServiceID: revisionID][service.uuid]
+            if let wanted { peripheral.discoverCharacteristics([wanted], for: service) }
         }
     }
 
@@ -452,6 +499,12 @@ final class NativeBandConnection: NSObject, BandConnection,
         if characteristic.uuid == batteryID {
             if error == nil, let bytes = characteristic.value, bytes.count == 1, let value = bytes.first, value <= 100 {
                 emit(BandEvent(.battery(Int(value))))
+            }
+            return
+        }
+        if characteristic.uuid == revisionID {
+            if error == nil, let bytes = characteristic.value, let revision = String(data: bytes, encoding: .utf8) {
+                emit(BandEvent(.firmwareRevision(revision)))
             }
             return
         }
@@ -665,6 +718,7 @@ final class NativeBandConnection: NSObject, BandConnection,
         systemPairingNoted = false
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
+        endUpdateActivity()
         if lease >= 0 { flock(lease, LOCK_UN); close(lease); lease = -1 }
         log.notice("Native band operation closed")
         onEnd(failure)

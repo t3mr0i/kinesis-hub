@@ -21,6 +21,16 @@ Das Band hat immer nur einen Besitzer. Beim Koppeln wird der Mac der Besitzer, d
 4. In der App auf **pair band** klicken, bei Meta anmelden und die Bluetooth-Anfrage von macOS annehmen.
 5. Bedienungshilfen für **Kinesis Hub** erlauben, dann **enable controls**.
 
+## Band aktualisieren
+
+Unter **band** steht, welche Firmware auf dem Band läuft. **check for updates…** fragt bei Meta nach, was es für dieses Band gibt. Erst dieser Klick schickt eine Anfrage, und installiert wird nur nach einer eigenen Bestätigung.
+
+Die App lädt das Paket von Meta, prüft es, schickt es ans Band und lässt das Band selbst Metas Signatur prüfen. Danach installiert das Band, startet neu, und die App vergleicht die Version. Das Senden dauert etwa 20 Minuten. Bis zur Installation lässt es sich abbrechen, und das Band bleibt, wie es ist.
+
+**Risiko:** Geht die Installation schief, kann das Band dauerhaft unbrauchbar sein. Zurück auf die alte Version geht es nicht. Bisher ist der Ablauf in dieser App nur mit einem simulierten Band geprüft.
+
+Im **developer mode** gibt es dazu **rehearse**: Das Band empfängt und prüft alles und verwirft es dann. Nur der Schlüssel für das Paket bleibt auf dem Band.
+
 ## Gesten
 
 | Geste | Voreinstellung |
@@ -45,6 +55,7 @@ Alles lässt sich unter **gestures** ändern. Mit **add app** bekommt eine App e
 | Wiederverbinden nach der Kopplung | [PR 15](https://github.com/callbacked/kinesis/pull/15) von dardevelin |
 | Eigene Tastenkürzel, Halten, Drehen pro Finger | [darushimo/kinesis](https://github.com/darushimo/kinesis) |
 | Schreiben auf neuerer Firmware, Build für Xcode 27 | [matthewnau/kinesis](https://github.com/matthewnau/kinesis) |
+| Firmware-Update des Bands | [air-gestures-android](https://github.com/896kb/air-gestures-android) und [band-core](https://gitlab.com/896kb/band-core) von 896kb (MIT) |
 | Idee der Profile pro App | [Shlok-Bhakta/bandit](https://github.com/Shlok-Bhakta/bandit) |
 
 Neues aus dem Original holen: `git fetch upstream && git merge upstream/main`.
@@ -55,4 +66,4 @@ Weitere Notizen: [Bedienung](docs/usage.md), [Protokoll](docs/protocol.md), [Anm
 
 ## Lizenz
 
-[MIT](LICENSE), wie das Original.
+[MIT](LICENSE), wie das Original. Hinweise zu übernommenen Teilen: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

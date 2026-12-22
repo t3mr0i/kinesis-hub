@@ -96,6 +96,15 @@ private struct MenuBarLabel: View {
     }
 }
 
+/// Not while the band is being updated: its own dialog stops that cleanly.
+private struct DisconnectButton: View {
+    let model: BandModel
+    @ObservedObject var firmware: FirmwareUpdater
+    var body: some View {
+        Button("disconnect") { model.disconnect() }.disabled(firmware.holdsLink || firmware.restarting)
+    }
+}
+
 private struct BandMenu: View {
     @ObservedObject var model: BandModel
     @Environment(\.openWindow) private var openWindow
@@ -117,7 +126,7 @@ private struct BandMenu: View {
             Button(model.nextAction.title) { model.toggleControls() }.disabled(model.showingSetup)
         }
         if model.live || model.wantsConnection {
-            Button("disconnect") { model.disconnect() }
+            DisconnectButton(model: model, firmware: model.firmware)
         }
         if model.live {
             Toggle("air cursor", isOn: Binding(get: { model.airCursorEnabled }, set: { model.setAirCursorEnabled($0) }))

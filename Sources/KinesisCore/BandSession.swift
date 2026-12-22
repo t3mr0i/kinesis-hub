@@ -93,11 +93,17 @@ public final class BandSession {
     private var startupFrames = 0
     private let modelCapture = BandModelCapture()
     private var modelControlOpened = false
+    private var firmwareJob: FirmwareJob?
+    /// The motion streams to go back to after a firmware update, which pauses them.
+    private var motionAfterFirmware: MotionStreams?
+    private var power: BandBatteryStatus?
+    public var updatingFirmware: Bool { firmwareJob != nil }
     public var modelCaptureActive: Bool { modelCapture.status.active }
 
     public func setModelCaptureEnabled(_ enabled: Bool, at time: Double) throws {
         if enabled {
             guard streamsEnabled, !stopping else { throw BandProtocolError("Connect the band before recording its model") }
+            guard firmwareJob == nil else { throw BandProtocolError("Wait for the band's update to finish.") }
             try modelCapture.start(at: time)
         } else { modelCapture.restore(at: time) }
     }
@@ -221,7 +227,11 @@ public final class BandSession {
             for plaintext in records {
                 authenticatedPackets += 1
                 for frame in try datax.feed(plaintext) {
-                    events += try input(frame, at: time, outgoing: &outgoing)
+                    do { events += try input(frame, at: time, outgoing: &outgoing) }
+                    catch where firmwareJob != nil {
+                        // One odd frame from another service must not cost a long transfer.
+                        log.error("Skipped a frame during the update on channel \(frame.channel, privacy: .public)")
+                    }
                 }
                 if streaming, !stopping, time - lastHeartbeat >= 0.2 {
                     lastHeartbeat = time
@@ -263,6 +273,7 @@ public final class BandSession {
     public func setRawEMGEnabled(_ enabled: Bool, at time: Double) throws -> Data {
         guard !stopping else { throw BandProtocolError("Wait for the band to reconnect before changing readings.") }
         guard rawRequest == nil else { throw BandProtocolError("Wait for the current EMG change to finish.") }
+        guard firmwareJob == nil else { throw BandProtocolError("Wait for the band's update to finish.") }
         rawEMG = enabled
         guard streamsEnabled else { return Data() }
         rawRequestID += 1
@@ -298,14 +309,80 @@ public final class BandSession {
     /// `flushMotion(at:)` sends it when the way is clear.
     public func setMotionStreams(_ wanted: MotionStreams, at time: Double) throws -> Data {
         guard !stopping else { return Data() }
+        if motionAfterFirmware != nil { motionAfterFirmware = wanted; return Data() }
         motionAfterRestart = nil
         wantedMotion = wanted
         return try flushMotion(at: time)
     }
 
+    // MARK: firmware
+
+    /// Starts an update, or a rehearsal that sends and checks everything and then discards it.
+    /// Gyro and orientation pause meanwhile: they are most of the link's load.
+    public func startFirmwareUpdate(_ plan: FirmwarePlan, rehearse: Bool = false, at time: Double) throws
+        -> (outgoing: Data, events: [BandEvent]) {
+        guard streamsEnabled, !stopping, handRequest == nil, firmwareJob == nil else {
+            throw BandProtocolError("Wait for the band to finish connecting.")
+        }
+        guard rawRequest == nil, !rawEMG, !modelCapture.status.active else {
+            throw BandProtocolError("Turn readings off before updating the band.")
+        }
+        let restore = motionAfterRestart ?? wantedMotion ?? motionRequest?.wanted ?? motion
+        let quiet = try setMotionStreams(.none, at: time)
+        motionAfterFirmware = restore
+        var ids = configurationID
+        var job = FirmwareJob(plan: plan, rehearse: rehearse)
+        let requests = job.begin(ids: &ids, at: time)
+        firmwareJob = job
+        return (quiet + (try firmwareFrames(requests, ids: ids)), [BandEvent(.firmwareUpdate(job.progress), at: time)])
+    }
+
+    /// Stops a running update and has the band drop what it received. Refused once the band was
+    /// told to install.
+    public func cancelFirmwareUpdate(at time: Double) throws -> (outgoing: Data, events: [BandEvent]) {
+        guard !stopping, let running = firmwareJob, running.mode != .cancel else { return (Data(), []) }
+        guard running.cancellable else { throw BandProtocolError("The band is installing. It can't be stopped now.") }
+        var ids = configurationID
+        var job = FirmwareJob.cancelling()
+        let requests = job.begin(ids: &ids, at: time)
+        firmwareJob = job
+        return (try firmwareFrames(requests, ids: ids), [BandEvent(.firmwareUpdate(job.progress), at: time)])
+    }
+
+    /// Sends late chunks again and notices a silent band. Safe to call often.
+    public func flushFirmware(at time: Double) throws -> (outgoing: Data, events: [BandEvent]) {
+        try stepFirmware(at: time, onlyIfChanged: true) { $0.tick(ids: &$1, at: time) }
+    }
+
+    private func stepFirmware(at time: Double, onlyIfChanged: Bool = false,
+                              _ step: (inout FirmwareJob, inout UInt64) -> [Data]) throws -> (outgoing: Data, events: [BandEvent]) {
+        guard !stopping, firmwareJob != nil else { return (Data(), []) }
+        var ids = configurationID
+        let requests = step(&firmwareJob!, &ids)
+        let progress = firmwareJob!.progress
+        if onlyIfChanged, requests.isEmpty, progress.outcome == nil { return (Data(), []) }
+        var outgoing = try firmwareFrames(requests, ids: ids)
+        if let outcome = progress.outcome {
+            firmwareJob = nil
+            let restore = motionAfterFirmware
+            motionAfterFirmware = nil
+            // A band that installs is about to restart. It isn't asked for anything more.
+            if let restore, outcome != .installing { outgoing.append(try setMotionStreams(restore, at: time)) }
+        }
+        return (outgoing, [BandEvent(.firmwareUpdate(progress), at: time)])
+    }
+
+    /// Update requests share the configuration service, and its request numbers.
+    private func firmwareFrames(_ requests: [Data], ids: UInt64) throws -> Data {
+        configurationID = ids
+        return try requests.reduce(into: Data()) {
+            $0.append(try encrypt(BandWire.frame(channel: configurationChannel, words: [], payload: $1)))
+        }
+    }
+
     /// Turns the motion streams off and, once the band confirms, on again.
     public func restartMotionStreams(at time: Double) throws -> Data {
-        guard !stopping, streamsEnabled, motionAfterRestart == nil, motion != .none else { return Data() }
+        guard !stopping, streamsEnabled, firmwareJob == nil, motionAfterRestart == nil, motion != .none else { return Data() }
         let restore = wantedMotion ?? motion
         wantedMotion = MotionStreams.none
         motionAfterRestart = restore
@@ -327,7 +404,7 @@ public final class BandSession {
     }
 
     public func setHandedness(_ hand: BandHand, at time: Double) throws -> Data {
-        guard streamsEnabled, !stopping, self.hand != nil, handRequest == nil else {
+        guard streamsEnabled, !stopping, self.hand != nil, handRequest == nil, firmwareJob == nil else {
             throw BandProtocolError("Wait for the band to report its hand before changing it.")
         }
         dial = PinchDial()
@@ -417,6 +494,8 @@ public final class BandSession {
         motionRequest = nil
         wantedMotion = nil
         motionAfterRestart = nil
+        firmwareJob = nil
+        motionAfterFirmware = nil
         guard transmitter != nil, setupStage == .input else { return Data() }
         return try streamRequest(id: 4, enabled: false)
     }
@@ -631,13 +710,20 @@ public final class BandSession {
                 guard let fields = try? ProtoFields(frame.payload),
                       (try? fields.requiredInteger(1)) == request.id else { return [] }
                 batteryRequest = nil
-                return [BandEvent(.batteryStatus(try? BandBatteryStatus(response: frame.payload)), at: time)]
+                let status = try? BandBatteryStatus(response: frame.payload)
+                power = status ?? power
+                return [BandEvent(.batteryStatus(status), at: time)]
             }
             return []
         }
         if kind == 0x0300c001, !stopping {
             if frame.channel == 3, setupStage == .deviceInfo {
                 throw BandProtocolError("The band rejected gesture setup. Try reconnecting.")
+            }
+            if frame.channel == 6, firmwareJob != nil {
+                let result = try stepFirmware(at: time) { job, _ in job.rejected(); return [] }
+                outgoing.append(result.outgoing)
+                return result.events
             }
             if let rawRequest, frame.channel == 7 || (frame.channel == 5 && rawRequest.stage != .config) {
                 self.rawRequest = nil
@@ -666,12 +752,20 @@ public final class BandSession {
             outgoing.append(try streamRequest(id: 3, enabled: true))
             outgoing.append(try requestHand(nil, reading: true, at: time))
             outgoing.append(try requestActive())
-            return []
+            return BandDeviceInfo(response: fields).map { [BandEvent(.deviceInfo($0), at: time)] } ?? []
         }
         guard setupStage == .input else { return [] }
         if kind == 0x02000315, frame.channel & 0x7fff == configurationChannel & 0x7fff {
             guard !stopping else { return [] }
-            return try receiveHand(ProtoFields(frame.payload), at: time, outgoing: &outgoing)
+            let fields = try ProtoFields(frame.payload)
+            if let id = try? fields.integer(1), firmwareJob?.owns(id) == true {
+                // A band that never reports its charge was checked before the update started.
+                let powered = power.map { FirmwarePower.allows(level: $0.level, charging: $0.charging, atLeast: FirmwarePower.toInstall) } ?? true
+                let result = try stepFirmware(at: time) { $0.receive(fields, powered: powered, ids: &$1, at: time) }
+                outgoing.append(result.outgoing)
+                return result.events
+            }
+            return try receiveHand(fields, at: time, outgoing: &outgoing)
         }
         if kind == 0x02000315, let pending = rawRequest, !stopping {
             let fields = try ProtoFields(frame.payload)

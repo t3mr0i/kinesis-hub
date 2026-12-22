@@ -61,6 +61,13 @@ struct ProtoFields {
         return bytes
     }
     func contains(_ field: Int) -> Bool { values[field] != nil }
+    func text(_ field: Int) -> String? { (try? bytes(field)).flatMap { String(data: $0, encoding: .utf8) } }
+    /// Every value of a repeated length-delimited field.
+    func repeated(_ field: Int) -> [Data] {
+        (values[field] ?? []).compactMap { if case .bytes(let bytes) = $0 { bytes } else { nil } }
+    }
+    /// Every length-delimited value, by field number. Any of them may be a message.
+    var nested: [Data] { values.keys.sorted().flatMap(repeated) }
 
     /// The smallest-numbered length-delimited field not in `excluded`. A setting's value sits in a
     /// oneof whose field number depends on the value's type, and differs between firmwares, so the

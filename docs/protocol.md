@@ -40,6 +40,18 @@ left-wrist testing reported correct swipe directions and reversed dial movement 
 
 the band supplies recognized swipes and taps, while kinesis derives the dial from gyro readings. `BandModel` reverses that derived rotation for the confirmed left-hand setting before sending it to either practice or mac actions. swipes are not mirrored. the dial waits for a confirmed hand setting. [public fit and gesture references](handedness-research.md) do not define the private gyro axes.
 
+## firmware update
+
+ported from [band-core](https://gitlab.com/896kb/band-core) at `c94a5d4` and air-gestures-android at `2bc05c3` (896kb, mit). here it has only run against a simulated band (`SimulatedUpdateBand.swift`), behind the real encrypted link, on both the older and the newer firmware's connection.
+
+- `FirmwareUpdate.swift` is one run of an update as a state machine: status, the package's key if the band lacks it, then start, transfer, and verify for the firmware and for its gesture models, and last commit. the requests share configuration channel `0x8006` and its request ids: `RpcRequest` field 7 for update steps, field 9 for the bulk transfer.
+- `FirmwarePackage.swift` reads meta's zip and checks each item's size and sha-256 against the manifest. the items stay encrypted; only the band can open them, and it checks meta's signature itself.
+- `MetaFirmwareClient.swift` asks meta for the offer and for the key, which meta wraps for this one band. the app checks the download against the sha-256 in the offer.
+
+chunks are 950 bytes with at most 8 in flight. a chunk without an answer after 5 seconds is sent again, up to 4 times. gyro and orientation pause meanwhile. any failure before commit sends an abort, so the band drops what it received. the band only installs what arrived in the same connection, so an interrupted update starts over.
+
+after commit nothing can be stopped. a missing answer to commit is not treated as a failure, because the band may be restarting already. only the version it reports when it connects again counts.
+
 ## replaying a recording
 
 `KINESIS_CAPTURE=/path/to/capture.jsonl swift test --filter nativeDecoderMatchesARecordedBandSession` checks an existing poc capture against the native decoder. it re-encrypts recorded plaintext with a synthetic peer’s fresh keys, then compares every decoded gesture and the motion count. recordings are optional local test input and are never bundled with the app or the source archive.

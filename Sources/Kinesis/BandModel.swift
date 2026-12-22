@@ -374,6 +374,11 @@ final class BandModel: ObservableObject {
     private let controls: any MacControls
     private let pairClient: @Sendable (MetaSession) -> any BandPairClient
     private let sessionStore: any MetaSessionStoring
+    let firmware: FirmwareUpdater
+    /// What the band said about itself when it last connected. It holds the serial: never log it.
+    @Published private(set) var deviceInfo: BandDeviceInfo?
+    @Published private(set) var firmwareRevision: String?
+    private var infoFromThisConnection = false
     private var enrollSession: MetaSession?
     /// Set when a ceremony HTTP step failed with an auth-class error; the
     /// login sheet appears once the connection has wound down.
@@ -499,6 +504,7 @@ final class BandModel: ObservableObject {
          controls: any MacControls = MacShortcuts(),
          workspaceNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter,
          pairClient: @escaping @Sendable (MetaSession) -> any BandPairClient = { MetaPairClient(session: $0) },
+         firmwareClient: @escaping @Sendable (MetaSession) -> any BandFirmwareClient = { MetaFirmwareClient(session: $0) },
          sessionStore: any MetaSessionStoring = MetaSessionStore(),
          clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
          cursorPacing: Double = PointerPacer.playbackSeconds,
@@ -519,6 +525,7 @@ final class BandModel: ObservableObject {
         self.controls = controls
         self.pairClient = pairClient
         self.sessionStore = sessionStore
+        firmware = FirmwareUpdater(connection: connection, sessionStore: sessionStore, client: firmwareClient, clock: clock)
         accessibilityAllowed = controls.trusted
         hasSavedMetaSession = sessionStore.hasSavedSession()
         startsAutomatically = defaults.bool(forKey: "startsAutomatically")
@@ -583,6 +590,7 @@ final class BandModel: ObservableObject {
         if let data = defaults.data(forKey: "appProfiles"), let saved = try? JSONDecoder().decode([AppProfile].self, from: data) {
             appProfiles = saved
         }
+        firmware.model = self
         refreshIdentity()
         // Observers don't run during init, so apply what they would have.
         loadPointerReach()
@@ -647,6 +655,9 @@ final class BandModel: ObservableObject {
         discoveredAddresses.removeAll()
         battery = nil
         charging = nil
+        deviceInfo = nil
+        firmwareRevision = nil
+        firmware.forget()
         error = nil
     }
 
@@ -782,9 +793,28 @@ final class BandModel: ObservableObject {
     /// persists for future enrollments; claiming starts immediately.
     func enroll(session: MetaSession) {
         guard enrollmentStage == .login else { return }
+        keep(session)
+        startEnrollment(with: session)
+    }
+
+    /// The band's firmware in one line, for its page.
+    var firmwareText: String {
+        guard let info = deviceInfo else {
+            return firmwareRevision.map { "revision \($0)" } ?? "connect your band to see its version."
+        }
+        guard let version = UInt64(info.version) else { return "revision \(info.revision)" }
+        return "\(FirmwareOffer.name(of: version)) · revision \(info.revision)"
+    }
+
+    func keep(_ session: MetaSession) {
         sessionStore.saveSession(session)
         hasSavedMetaSession = true
-        startEnrollment(with: session)
+    }
+
+    /// The saved sign-in no longer works. The next step that needs one asks for a fresh one.
+    func dropMetaSession() {
+        sessionStore.deleteSession()
+        hasSavedMetaSession = false
     }
 
     func cancelEnrollment() {
@@ -1070,6 +1100,7 @@ final class BandModel: ObservableObject {
         rateSamples = 0
         rateBytes = 0
         started = clock()
+        infoFromThisConnection = false
         router.reset()
         suspendActions()
         do {
@@ -1084,6 +1115,7 @@ final class BandModel: ObservableObject {
     }
 
     private func connectionEnded(_ failure: Error?, operation: BandOperation) {
+        firmware.connectionEnded()
         if modelCaptureStatus.active {
             modelCaptureStatus = .init(phase: .finished, message: "band disconnected",
                 problem: "recording stopped; normal band mode could not be verified")
@@ -1106,7 +1138,8 @@ final class BandModel: ObservableObject {
             case .scan: error = failure.localizedDescription
             case .connect:
                 if wantsConnection {
-                    error = failure.localizedDescription
+                    // A band that installs an update restarts. The dialog follows it.
+                    if !firmware.restarting { error = failure.localizedDescription }
                     noteConnectRejection(failure)
                 }
             case .enroll:
@@ -1329,6 +1362,18 @@ final class BandModel: ObservableObject {
             rawEMGChanging = rawEMGWanted
             if case .connect(let address) = activeOperation { recoverModelIfNeeded(address: address) }
             if controlsEnabled { gate.arm(at: now) }
+            // An update goes to the band that is connected, never to the one before it.
+            if !infoFromThisConnection { deviceInfo = nil }
+            firmware.bandConnected()
+        case .deviceInfo(let info):
+            infoFromThisConnection = true
+            deviceInfo = info
+            firmware.bandReported(info)
+        case .firmwareRevision(let revision): firmwareRevision = revision
+        case .firmwareUpdate(let progress):
+            firmware.received(progress)
+            // The sensors were quiet on purpose. Their silence counts from now.
+            if progress.outcome != nil, lastSensorAt != nil { lastSensorAt = now }
         case .disconnected: live = false; charging = nil; suspendActions()
         case .rawEMGFrame(let payload):
             guard wantsConnection, !sleeping else { return }
@@ -1544,7 +1589,7 @@ final class BandModel: ObservableObject {
 
     /// Status replies prove the link is alive, not that its sensors are flowing.
     private func evaluateStreamHint(at now: Double) {
-        guard busy, !sensorRecoveryPending, let lastData = lastSensorAt ?? subscribedAt,
+        guard busy, !sensorRecoveryPending, !firmware.holdsLink, let lastData = lastSensorAt ?? subscribedAt,
               now - lastData >= 10 else { return }
         if streamHint == nil {
             connectionLog.notice("No sensor frames for \(now - lastData, privacy: .public)s; charging: \(String(describing: self.charging), privacy: .public)")
@@ -2210,12 +2255,14 @@ final class BandModel: ObservableObject {
             rateBytes = rawEMGBytes
         }
         evaluateStreamHint(at: now)
+        firmware.tick()
         guard wantsConnection, busy, !sleeping else { return }
         // One watchdog, and at most one stop per recovery. The link is dead when
         // nothing at all arrives. Sensors are stalled when status replies still
         // arrive but motion does not; that recovery is budgeted, because an
         // off-wrist band legitimately goes quiet and must not reconnect forever.
-        if !sensorRecoveryPending {
+        // An update has its own timeouts, and a band that is writing its flash may go quiet.
+        if !sensorRecoveryPending, !firmware.holdsLink {
             let linkSilence = now - (heartbeat ?? started)
             let linkDead = linkSilence > (heartbeat == nil ? 50 : 8)
             var sensorsStalled = false
@@ -2244,6 +2291,7 @@ final class BandModel: ObservableObject {
 
     func shutdown() async {
         quitting = true
+        await firmware.windDown()
         stopRawRecording()
         await recordingTask?.value
         disconnect()

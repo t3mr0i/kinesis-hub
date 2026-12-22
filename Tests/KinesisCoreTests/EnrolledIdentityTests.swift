@@ -5,7 +5,7 @@ import Testing
 
 /// A synthetic enrolled band. Its transport key uses public P-256 scalar 1 and
 /// every identity key is generated in the test.
-private struct EnrolledPeer {
+struct EnrolledPeer {
     let session: BandSession
     var sender: AirShieldCipher
     var receiver: AirShieldReceiver

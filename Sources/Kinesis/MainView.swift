@@ -72,6 +72,7 @@ struct MainView: View {
             MetaLoginView(onSession: { model.enroll(session: $0) },
                           onCancel: { model.cancelEnrollment() })
         }
+        .modifier(FirmwareSheet(model: model, firmware: model.firmware))
     }
 
     private var content: some View {

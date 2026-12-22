@@ -46,6 +46,43 @@ private struct AllowedControls: MacControls {
     func deleteSession() { saved = nil }
 }
 
+private struct UpdateState {
+    let name: String
+    let stage: FirmwareUpdater.Stage
+    var offer: FirmwareOffer?
+    var items: [FirmwareItem] = []
+    var secondsLeft: Double?
+}
+
+/// Every state of the update dialog, with a made-up offer.
+@MainActor private func firmwareStates() throws -> [UpdateState] {
+    let offer = FirmwareOffer(version: 1_054_928_927, build: "70", size: 4_812_345,
+                              notes: "This update improves gesture recognition and battery life, and fixes a problem that could keep the band from connecting after a restart.",
+                              checksum: "", keyID: 7, link: try #require(URL(string: "https://example.invalid")), host: "")
+    func items(_ sent: Int, _ stage: FirmwareItem.Stage) -> [FirmwareItem] {
+        [FirmwareItem(kind: .firmware, size: 4_000_000, sent: sent, stage: stage), FirmwareItem(kind: .models, size: 800_000, sent: 0, stage: .waiting)]
+    }
+    return [
+        UpdateState(name: "checking", stage: .checking), UpdateState(name: "current", stage: .upToDate),
+        UpdateState(name: "nothing", stage: .nothingOffered),
+        UpdateState(name: "ready", stage: .available, offer: offer), UpdateState(name: "ready-agreed", stage: .available, offer: offer),
+        UpdateState(name: "ready-developer", stage: .available, offer: offer),
+        UpdateState(name: "ready-low-battery", stage: .available, offer: offer),
+        UpdateState(name: "downloading", stage: .downloading(0.62), offer: offer),
+        UpdateState(name: "sending", stage: .sending, offer: offer, items: items(1_900_000, .sending), secondsLeft: 760),
+        UpdateState(name: "checking-on-band", stage: .sending, offer: offer, items: items(4_000_000, .checking)),
+        UpdateState(name: "stopping", stage: .cancelling, offer: offer),
+        UpdateState(name: "installing", stage: .restarting(overdue: false), offer: offer),
+        UpdateState(name: "overdue", stage: .restarting(overdue: true), offer: offer),
+        UpdateState(name: "installed", stage: .installed, offer: offer), UpdateState(name: "rehearsed", stage: .rehearsed, offer: offer),
+        UpdateState(name: "download-lost", stage: .failed(.meta("couldn’t reach meta. check your internet connection and try again.")), offer: offer),
+        UpdateState(name: "interrupted", stage: .failed(.interrupted), offer: offer),
+        UpdateState(name: "unchanged", stage: .failed(.unchanged(1_003_366_292)), offer: offer),
+        UpdateState(name: "rejected", stage: .failed(.band(.notVerified(code: 300))), offer: offer),
+        UpdateState(name: "offline", stage: .failed(.meta("couldn’t reach meta. check your internet connection and try again."))),
+    ]
+}
+
 /// Draws the whole window in its main states, light and dark. It runs only
 /// when KINESIS_RENDER_DIR names a directory. SceneKit and menus draw as
 /// placeholders offscreen; everything else is what the app shows.
@@ -54,7 +91,7 @@ private struct AllowedControls: MacControls {
     let band = "render-\(UUID().uuidString)"
     defer { BandIdentity.delete(for: band) }
 
-    func model(paired: Bool, live: Bool, trusted: Bool = true, turning: Bool = false, emg: Bool = false) throws -> BandModel {
+    func model(paired: Bool, live: Bool, trusted: Bool = true, turning: Bool = false, emg: Bool = false, battery: Int = 86) throws -> BandModel {
         let defaults = MemoryDefaults()
         defaults.set(true, forKey: "setupCompleted")
         defaults.set(1284, forKey: "totalGestureCount")
@@ -67,9 +104,10 @@ private struct AllowedControls: MacControls {
                               sessionStore: NoSession(), clock: { 100 })
         if live {
             model.connect()
+            connection.send(.deviceInfo(BandDeviceInfo(revision: "1182cad10349+", version: "1003366292", serial: "SIMULATED0001")))
             connection.send(.connected)
             connection.send(.heartbeat)
-            connection.send(.battery(86))
+            connection.send(.battery(battery))
             connection.send(.handedness(.right))
             model.toggleControls()
             // A held pinch lights the accent everywhere it lives: the hand, the electrodes, the row.
@@ -179,11 +217,18 @@ private struct AllowedControls: MacControls {
         renderer.pointOfView = coordinator.camera
         return renderer.snapshot(atTime: 0, with: CGSize(width: 1050, height: 1050), antialiasingMode: .multisampling4X)
     }
-    for (name, window) in windows + edges {
-        let size = name.hasPrefix("edge") ? smallest : CGSize(width: 980, height: 730)
+    let updates = try firmwareStates().map { state in
+        let band = try model(paired: true, live: true, battery: state.name == "ready-low-battery" ? 31 : 86)
+        band.developerMode = state.name == "ready-developer"
+        band.firmware.show(state.stage, offer: state.offer, items: state.items, secondsLeft: state.secondsLeft)
+        return ("update-\(state.name)", AnyView(FirmwareView(model: band, firmware: band.firmware, scrolls: false, understood: state.name != "ready")))
+    }
+    for (name, window) in windows + edges + updates {
+        let size = name.hasPrefix("update") ? CGSize(width: 520, height: 520) : name.hasPrefix("edge") ? smallest : CGSize(width: 980, height: 730)
         for (mode, appearance, scheme) in [("light", NSAppearance.Name.aqua, ColorScheme.light), ("dark", .darkAqua, .dark)] {
             var png: Data?
-            let standIn = try hand(dark: scheme == .dark, teaching: name.hasPrefix("setup"), pinching: name.hasSuffix("turning"))
+            let standIn = name.hasPrefix("update") ? nil
+                : try hand(dark: scheme == .dark, teaching: name.hasPrefix("setup"), pinching: name.hasSuffix("turning"))
             NSAppearance(named: appearance)?.performAsCurrentDrawingAppearance {
                 let renderer = ImageRenderer(content: window.frame(width: size.width, height: size.height).environment(\.colorScheme, scheme)
                     .environment(\.handStandIn, standIn).environment(\.motionless, true))

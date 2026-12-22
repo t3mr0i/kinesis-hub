@@ -113,19 +113,7 @@ struct GuideLink: View {
 private struct PairStepper: View {
     let state: PairingPresentation
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(PairStep.allCases) { step in
-                HStack(spacing: 7) {
-                    StepDot(mark: mark(step))
-                    Text(step.title).font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(mark(step) == .upcoming ? KinesisStyle.secondary.opacity(0.7) : KinesisStyle.ink)
-                }
-                if step != PairStep.allCases.last {
-                    Rectangle().fill(state.completed.contains(step) ? KinesisStyle.green.opacity(0.6) : KinesisStyle.line)
-                        .frame(height: 1).frame(minWidth: 10, maxWidth: 34)
-                }
-            }
-        }
+        StepLine(steps: PairStep.allCases.map { ($0.title, mark($0)) })
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(state.current.map { "Pairing step: \($0.title)" } ?? "Pairing steps: find, sign in, claim, ready")
     }
@@ -137,7 +125,28 @@ private struct PairStepper: View {
     }
 }
 
-private struct StepDot: View {
+/// A run of steps in one line, each with its mark.
+struct StepLine: View {
+    let steps: [(title: String, mark: StepDot.Mark)]
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(steps.indices, id: \.self) { index in
+                let step = steps[index]
+                HStack(spacing: 7) {
+                    StepDot(mark: step.mark)
+                    Text(step.title).font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(step.mark == .upcoming ? KinesisStyle.secondary.opacity(0.7) : KinesisStyle.ink)
+                }
+                if index != steps.indices.last {
+                    Rectangle().fill(step.mark == .done ? KinesisStyle.green.opacity(0.6) : KinesisStyle.line)
+                        .frame(height: 1).frame(minWidth: 10, maxWidth: 34)
+                }
+            }
+        }
+    }
+}
+
+struct StepDot: View {
     enum Mark { case upcoming, current, done, failed }
     let mark: Mark
     var body: some View {

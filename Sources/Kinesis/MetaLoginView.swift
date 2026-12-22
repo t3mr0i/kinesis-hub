@@ -7,6 +7,9 @@ import WebKit
 /// query, opens the validated auth.meta.com entry page, intercepts the
 /// fb-viewapp://frl_login callback, and exchanges the blob for the ar session.
 struct MetaLoginView: View {
+    /// What the sign-in is for, in the sheet's own words.
+    enum Purpose { case claim, firmware }
+    var purpose = Purpose.claim
     var onSession: (MetaSession) -> Void
     var onCancel: () -> Void
     enum Phase { case intro, querying, signingIn, exchanging }
@@ -26,14 +29,16 @@ struct MetaLoginView: View {
     private var intro: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("sign in with meta").font(.system(size: 34)).tracking(-1.3)
-            Text("your band is tied to your meta account, so kinesis needs it once to claim the band for this Mac.")
+            Text(purpose == .claim ? "your band is tied to your meta account, so kinesis needs it once to claim the band for this Mac."
+                 : "meta hands out updates only to the account your band belongs to, so kinesis needs you signed in.")
                 .font(.system(size: 14)).foregroundStyle(KinesisStyle.secondary).lineSpacing(5)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 14)
             VStack(alignment: .leading, spacing: 26) {
                 promise("lock.shield", "you sign in on meta’s page",
                         "kinesis opens auth.meta.com. it gets a session token back, not your password.")
                 promise("key", "token lives in your keychain",
-                        "kinesis uses it to claim your band. forget this band removes it.")
+                        purpose == .claim ? "kinesis uses it to claim your band. forget this band removes it."
+                            : "kinesis uses it to ask for your band’s update. forget this band removes it.")
                 promise("arrow.uturn.backward", "your band stays on your account",
                         "a factory reset undoes all of this: \(OwnershipCeremony.factoryResetHint).")
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 34)

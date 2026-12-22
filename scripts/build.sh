@@ -49,6 +49,7 @@ if [ "${KINESIS_DEV:-}" = 1 ]; then
     plutil -replace CFBundleDisplayName -string "Kinesis Hub Dev" "$staged_app/Contents/Info.plist"
 fi
 cp LICENSE "$staged_app/Contents/Resources/LICENSE"
+cp THIRD_PARTY_NOTICES.md "$staged_app/Contents/Resources/THIRD_PARTY_NOTICES.md"
 swiftc -parse-as-library Sources/Kinesis/KinesisMark.swift scripts/export-icon.swift -o .build/tools/export-icon
 .build/tools/export-icon "$stage_dir/Kinesis.iconset"
 iconutil -c icns "$stage_dir/Kinesis.iconset" -o "$staged_app/Contents/Resources/Kinesis.icns"
