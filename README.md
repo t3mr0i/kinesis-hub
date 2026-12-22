@@ -44,6 +44,8 @@ Im **developer mode** gibt es dazu **rehearse**: Das Band empfängt und prüft a
 
 Alles lässt sich unter **gestures** ändern. Mit **add app** bekommt eine App eigene Gesten, die nur gelten, solange sie vorne ist. Was dort nicht gesetzt ist, bleibt wie überall. Browser, Keynote, PowerPoint, Musik-Apps und Vorschau bekommen beim Hinzufügen passende Vorschläge.
 
+**fit to you** unter **gestures** passt die Erkennung an dich an: Du machst jede Geste viermal vor, die App vergleicht, was das Band meldet, und korrigiert vertauschte Gesten, Nachzügler und die Empfindlichkeit beim Drehen. Gespeichert wird das je Band und Handgelenk. Die Erkennung im Band selbst ändert sich dabei nicht.
+
 **cursor** bewegt den Mauszeiger mit dem Arm, **write** schreibt Text mit dem Finger auf einer Fläche. Beides ist experimentell. Schreiben braucht ein Band, auf dem Metas Handschriftmodell liegt, und erkennt nur Englisch.
 
 ## Was woher kommt

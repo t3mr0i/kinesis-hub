@@ -30,7 +30,7 @@ final class BandModel: ObservableObject {
     @Published private(set) var devices: [BandDevice] = []
     @Published private(set) var discoveredAddresses: Set<String> = []
     @Published var selectedAddress = "" {
-        didSet { saveBand(); refreshIdentity(); setAirCursorEnabled(false); loadPointerReach() }
+        didSet { saveBand(); refreshIdentity(); setAirCursorEnabled(false); loadPointerReach(); loadGestureFit() }
     }
     @Published private(set) var phase = "Disconnected"
     @Published private(set) var busy = false
@@ -177,6 +177,13 @@ final class BandModel: ObservableObject {
         didSet { pointerHome.reset() }
     }
     @Published private(set) var pointerCalibrated = false
+    /// Non-nil while the guided gesture round runs. Gestures go to it, and nothing reaches the Mac.
+    @Published private(set) var gestureCalibration: GestureCalibration?
+    /// What the last round learned about this wearer, for this band and wrist.
+    @Published private(set) var gestureFit: GestureFit? {
+        didSet { gestureFilter = GestureFilter(fit: gestureFit) }
+    }
+    private var resumeAfterCalibration = false
     /// Non-nil while the three calibration targets are on screen.
     @Published private(set) var pointerCalibration: PointerCalibration? {
         didSet { if (pointerCalibration == nil) != (oldValue == nil) { updateMotionStreams() } }
@@ -387,6 +394,7 @@ final class BandModel: ObservableObject {
     private var pairAttempts = 0
     private var activeOperation: BandOperation?
     private var router = GestureRouter()
+    private var gestureFilter = GestureFilter()
     private var gate = ActionGate()
     private var dialGate = ActionGate(minimumInterval: 0)
     private var dialRouter = DialRouter()
@@ -594,6 +602,7 @@ final class BandModel: ObservableObject {
         refreshIdentity()
         // Observers don't run during init, so apply what they would have.
         loadPointerReach()
+        loadGestureFit()
         updateMotionStreams()
         ticker = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect().sink { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -869,7 +878,7 @@ final class BandModel: ObservableObject {
     func toggleControls() {
         if controlsEnabled { pause(); return }
         guard !modelControlsUnavailable else { return }
-        guard !showingSetup, pendingHand == nil else { return }
+        guard !showingSetup, gestureCalibration == nil, pendingHand == nil else { return }
         accessibilityAllowed = controls.trusted
         guard accessibilityAllowed else {
             requestAccessibility()
@@ -1328,6 +1337,7 @@ final class BandModel: ObservableObject {
             guard wantsConnection, !sleeping else { return }
             bandHand = hand
             loadPointerReach()
+            loadGestureFit()
             defaults.set(hand.rawValue, forKey: "bandHand")
             handConfirmed = true
             pendingHand = nil
@@ -1468,7 +1478,12 @@ final class BandModel: ObservableObject {
                     pinchedFinger = nil
                 }
             }
-            guard let gesture = router.gesture(from: message, now: now) else { return }
+            guard let heard = router.gesture(from: message, now: now) else { return }
+            if gestureCalibration != nil {
+                gestureCalibration?.hear(heard, at: now)
+                return
+            }
+            guard let gesture = gestureFilter.apply(heard, at: now) else { return }
             // A finger set to pinch + turn is the dial: its held pinch does nothing else.
             if case .tap(let tap) = gesture, tap.isPinch, pinchMode(for: tap.finger) == .pinchAndTurn { return }
             // The band keeps recognizing gestures while it runs another model, as its
@@ -1530,6 +1545,7 @@ final class BandModel: ObservableObject {
             if !engaged && dialTurned { dialEndedAt = now }
             dialTurned = false
             dialEngaged = engaged
+            if !engaged { gestureCalibration?.turnEnded() }
             resetDial()
             if dialEngaged && controlsEnabled {
                 dialArmed = true
@@ -1543,6 +1559,7 @@ final class BandModel: ObservableObject {
             let delta = bandHand == .left ? -rotation : rotation
             dialTurned = true
             dialTurns.send(delta)
+            if gestureCalibration?.phase == .turn { gestureCalibration?.turn(by: delta) }
             let target = turnTarget(for: dialFinger, in: activeApp)
             guard controlsEnabled, dialArmed, target != .none,
                   dialGate.allows(eventTime: event.receivedAt, now: now, live: live, trusted: controls.trusted) else { return }
@@ -1849,6 +1866,64 @@ final class BandModel: ObservableObject {
         if cursorPageVisible, !cursorSkills.contains(skill) { cursorSkills.insert(skill) }
     }
 
+    // MARK: - gesture calibration
+
+    private var gestureFitKey: String { "gestureFit.\(selectedAddress).\(bandHand.rawValue)" }
+
+    private func loadGestureFit() {
+        gestureFit = defaults.data(forKey: gestureFitKey).flatMap { try? JSONDecoder().decode(GestureFit.self, from: $0) }
+    }
+
+    /// Opens the guided round. Controls pause for it and come back afterwards.
+    func beginGestureCalibration() {
+        guard live, gestureCalibration == nil, !showingSetup, pendingHand == nil, !modelCaptureStatus.active else { return }
+        resumeAfterCalibration = controlsEnabled
+        pause()
+        router.reset()
+        gestureCalibration = GestureCalibration(turnFinger: turningFinger)
+        lastAction = "Calibrating your gestures"
+    }
+
+    /// Shows a round as it stands, for the render gallery.
+    func showCalibration(_ round: GestureCalibration) { gestureCalibration = round }
+
+    func startGestureRound() { gestureCalibration?.start(at: clock()) }
+    func skipCalibrationMove() { gestureCalibration?.skip(at: clock()) }
+    func practiceWeakGestures() { gestureCalibration = gestureCalibration?.practicingWeakMoves(at: clock()) }
+
+    /// Moves the round along. A band that can't be heard right now is no reason to count a miss.
+    func tickGestureCalibration() {
+        guard let round = gestureCalibration, round.phase == .moves else { return }
+        let now = clock()
+        if live, !linkIsLate(at: now) { gestureCalibration?.tick(at: now) } else { gestureCalibration?.hold(at: now) }
+    }
+
+    /// Ends the round, and keeps what it learned if asked to.
+    func endGestureCalibration(keep: Bool) {
+        guard let round = gestureCalibration else { return }
+        gestureCalibration = nil
+        let kept = keep && round.phase == .result && round.heardAnything
+        if kept {
+            let fit = round.fit()
+            gestureFit = fit
+            if let data = try? JSONEncoder().encode(fit) { defaults.set(data, forKey: gestureFitKey) }
+            if let sensitivity = round.sensitivity, let finger = round.turnFinger ?? turningFinger { setTurnSensitivity(sensitivity, for: finger) }
+            connectionLog.notice("Gestures calibrated: \(fit.corrections.count, privacy: .public) corrected, \(fit.echoes.count, privacy: .public) with echoes")
+        }
+        router.reset()
+        let resume = resumeAfterCalibration
+        resumeAfterCalibration = false
+        if resume { toggleControls() }
+        lastAction = kept ? "Gestures calibrated" : "Calibration cancelled"
+    }
+
+    private var turningFinger: String? { ["index", "middle"].first { pinchMode(for: $0) == .pinchAndTurn } }
+
+    func resetGestureFit() {
+        defaults.removeObject(forKey: gestureFitKey)
+        gestureFit = nil
+    }
+
     // MARK: - pointer calibration
 
     private var pointerReachKey: String { "pointerReach.\(selectedAddress).\(bandHand.rawValue)" }
@@ -2150,12 +2225,7 @@ final class BandModel: ObservableObject {
     }
 
     /// Where a gesture's recorded shortcut is saved.
-    static func shortcutKey(_ gesture: RecognizedGesture) -> String {
-        switch gesture {
-        case .swipe(let direction): "swipe." + direction.rawValue
-        case .tap(let tap): "tap." + tap.rawValue
-        }
-    }
+    static func shortcutKey(_ gesture: RecognizedGesture) -> String { gesture.key }
 
     /// The shortcut recorded for a gesture, if any.
     func recordedShortcut(for gesture: RecognizedGesture, in app: String? = nil) -> KeyShortcut? {
