@@ -413,16 +413,14 @@ private func near(_ point: CGPoint, _ x: Double, _ y: Double) -> Bool { abs(poin
     let stopped = rig.controls.cursorMoves.count
     try await rig.sweep(to: 30, from: (10, 5))
     #expect(rig.controls.cursorMoves.count == stopped)
-    // Pausing, leaving developer mode, and disconnecting each turn it off.
+    // Pausing and disconnecting each turn it off. Developer mode has no say in it.
     model.setAirCursorEnabled(true)
     model.pause()
     #expect(!model.airCursorEnabled)
     model.toggleControls()
     model.setAirCursorEnabled(true)
     model.developerMode = false
-    #expect(!model.airCursorEnabled)
-    model.developerMode = true
-    model.setAirCursorEnabled(true)
+    #expect(model.airCursorEnabled)
     rig.connection.send(.disconnected, at: rig.clock.now)
     #expect(!model.airCursorEnabled)
     await model.shutdown()
@@ -2079,7 +2077,7 @@ private struct FakePairClient: BandPairClient {
     await model.shutdown()
 }
 
-@Test @MainActor func kinesisSwitchesToggleOnlyInDeveloperModeAndPostNothing() async throws {
+@Test @MainActor func kinesisSwitchesToggleAndPostNothing() async throws {
     let defaults = MemoryDefaults()
     defaults.set(true, forKey: "setupCompleted")
     let connection = RecordedConnection()
@@ -2103,14 +2101,8 @@ private struct FakePairClient: BandPairClient {
         connection.send(.gesture(BandGesture(sequence: sequence, timestampUs: sequence * 1000, finger: "thumb", action: direction,
                                              receivedAt: now)), at: now)
     }
-    // Outside developer mode, the switches do nothing.
-    swipe("left")
-    swipe("right")
-    try await waitUntil { model.gestureCount == 2 }
-    #expect(!model.airCursorEnabled && handwriting == 0)
-    // In developer mode, a swipe turns the air cursor on, and the same swipe, which still
-    // gets through while the cursor owns the pinches, turns it off.
-    model.developerMode = true
+    // A swipe turns the air cursor on, and the same swipe, which still gets through while
+    // the cursor owns the pinches, turns it off.
     swipe("left")
     try await waitUntil { model.airCursorEnabled }
     swipe("left")

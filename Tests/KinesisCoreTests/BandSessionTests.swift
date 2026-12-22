@@ -889,8 +889,10 @@ private func motionConfirmations(_ events: [BandEvent]) -> [(MotionStreams, Bool
     let bodies: [Data] = [
         BandWire.field(5, baseline + modelFlags),
         BandWire.field(14, BandWire.field(1, BandWire.field(1, 38))),
-        BandWire.field(14, BandWire.field(2, BandWire.field(3, Data("data-collection".utf8)) + BandWire.field(4, 27))),
+        // Settings are found by name, the likely ids first: 28, then 29, then 27.
         BandWire.field(14, BandWire.field(2, BandWire.field(3, Data("data-collection-model".utf8)) + BandWire.field(4, 28))),
+        BandWire.field(14, BandWire.field(2, BandWire.field(3, Data("something-else".utf8)) + BandWire.field(4, 29))),
+        BandWire.field(14, BandWire.field(2, BandWire.field(3, Data("data-collection".utf8)) + BandWire.field(4, 27))),
         // The band's own values, read before anything is written: collection off, model 2.
         BandWire.field(14, BandWire.field(3, BandWire.field(1, 27) + BandWire.field(8, Data()))),
         BandWire.field(14, BandWire.field(3, BandWire.field(1, 28) + BandWire.field(11, BandWire.field(1, 2)))),
@@ -917,7 +919,7 @@ private func motionConfirmations(_ events: [BandEvent]) -> [(MotionStreams, Bool
         _ = try peer.exchange(channel: request.channel & 0x7fff, kind: 0x02000315,
             payload: BandWire.field(1, id) + BandWire.field(2, 1) + body, now: Double(index) * 0.1 + 0.01)
     }
-    #expect(channels == [0x8005, 0x8001, 0x8001, 0x8001, 0x8001, 0x8001, 0x8001, 0x8001, 0x8001, 0x8001, 0x8007])
+    #expect(channels == [0x8005] + Array(repeating: 0x8001, count: 10) + [0x8007])
     var scores = Data()
     for _ in 0..<100 { scores += Float(-log(100.0 as Double)).bitPattern.littleEndianData }
     for index in 0..<5 {

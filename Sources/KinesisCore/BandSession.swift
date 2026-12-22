@@ -89,7 +89,7 @@ public final class BandSession {
     }
     private var handRequest: HandRequest?
     public private(set) var hand: BandHand?
-    private let log = Logger(subsystem: "local.callbacked.kinesis", category: "protocol")
+    private let log = Logger(subsystem: "local.kinesis-hub", category: "protocol")
     private var startupFrames = 0
     private let modelCapture = BandModelCapture()
     private var modelControlOpened = false

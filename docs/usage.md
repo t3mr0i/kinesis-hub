@@ -34,7 +34,7 @@ the first launch has a short setup: connect, try a swipe, practice a pinch and t
 
 choose your hand during setup or under **band**. kinesis reads the band's current setting when it connects. changing hands pauses mac controls, updates the band, and checks the setting again before confirming it. move the band to that wrist, then enable controls when you're ready. swipe directions come directly from the band; the app adjusts its own wrist-turn dial for the selected hand.
 
-**overview** shows your gestures, **gestures** holds the assignments, and **band** has the connection details. the appearance menu switches between light, dark, and your system setting.
+**overview** shows your gestures for the app in front, **gestures** holds the assignments, **cursor** and **write** turn on the air cursor and handwriting, and **band** has the connection details. the appearance menu switches between light, dark, and your system setting.
 
 turn on **developer mode** at the bottom of **band** to unlock **readings**. it shows raw sEMG readings across eight channels and lets you record the stream. readings can be toggled on an existing connection. after a disconnection, turn them on again to resume. the battery readout also shows charging status when the band reports it.
 
@@ -42,7 +42,7 @@ the column on the left keeps a running count of recognized swipes and taps, save
 
 ## controls
 
-everything is selectable in the app. the initial mappings are:
+everything is selectable in the app. besides windows, tabs, and media there are arrow keys, space, return, scrolling, zoom, back and forward, spotlight, and shortcuts you record yourself. the initial mappings are:
 
 | gesture | action |
 | --- | --- |
@@ -55,7 +55,11 @@ everything is selectable in the app. the initial mappings are:
 | middle hold | unassigned |
 | pinch thumb + index, then turn your wrist | volume |
 
-the dial arms once you have held the pinch for about a fifth of a second, so the two presses of a double tap never turn it. letting go of a turn is not counted as a tap. holding the index finger is the dial, so only the middle finger has a hold you can assign. the dial can also control brightness or be turned off. release and pinch again after changing its settings. media controls use the mac's current audio output, including connected airpods. brightness uses the normal brightness keys, so external displays may not respond.
+the dial arms once you have held the pinch for about a fifth of a second, so the two presses of a double tap never turn it. letting go of a turn is not counted as a tap. holding the index finger is the dial, so only the middle finger has a hold you can assign. the dial can also control brightness, scroll, zoom, or be turned off. release and pinch again after changing its settings. media controls use the mac's current audio output, including connected airpods. brightness uses the normal brightness keys, so external displays may not respond.
+
+### per app
+
+under **gestures**, **add app** gives one app its own assignments. they apply while that app is in front. anything you leave at **as everywhere** keeps doing what it does in the rest of the mac. browsers start with swipes for tabs and a scrolling dial, keynote and powerpoint with swipes for slides, and music apps with swipes for tracks. change any of it, or remove the app to go back.
 
 desktop and mission control actions use the standard control + arrow shortcuts. those need to be enabled in macos keyboard settings, and desktop switching needs another desktop. dismiss sends escape; outside mission control it can dismiss the current view. window and tab shortcuts act within the current app.
 

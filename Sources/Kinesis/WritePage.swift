@@ -30,7 +30,7 @@ import KinesisCore
         return pendingTest.split
     }
 
-    private static let log = Logger(subsystem: "local.callbacked.kinesis", category: "handwriting")
+    private static let log = Logger(subsystem: "local.kinesis-hub", category: "handwriting")
 
     /// Lets a gesture bound to "handwriting on / off" start and end writing from anywhere.
     func install(_ model: BandModel) {
@@ -173,7 +173,7 @@ struct WritePage: View {
                         .font(.system(size: 30, weight: .light)).foregroundStyle(KinesisStyle.ink)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .topLeading).padding(26)
-                }.scrollIndicators(.hidden)
+                }.scrollIndicators(.never)
             }
         }
         .frame(height: 230)

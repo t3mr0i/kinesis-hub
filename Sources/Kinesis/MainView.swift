@@ -3,11 +3,11 @@ import SwiftUI
 import KinesisCore
 
 enum AppPage: String, CaseIterable, Identifiable {
-    case overview, gestures, band, readings, cursor, write
+    case overview, gestures, cursor, write, band, readings
     var id: String { rawValue }
 
     /// Pages only developer mode shows.
-    var developer: Bool { self == .readings || self == .cursor || self == .write }
+    var developer: Bool { self == .readings }
 }
 
 extension Notification.Name {
@@ -26,9 +26,13 @@ struct MainView: View {
     /// Scroll views do not draw offscreen, so the render gallery turns this off.
     private let scrolls: Bool
 
-    init(model: BandModel, page: AppPage = .overview, scrolls: Bool = true) {
+    /// Where the gestures page opens, for the render gallery.
+    private let gestures: (family: String, app: String?)
+
+    init(model: BandModel, page: AppPage = .overview, scrolls: Bool = true, gestures: (family: String, app: String?) = ("swipe", nil)) {
         self.model = model
         self.scrolls = scrolls
+        self.gestures = gestures
         _page = State(initialValue: page)
     }
 
@@ -42,7 +46,7 @@ struct MainView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         topBar
                         if scrolls {
-                            ScrollView { content }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+                            ScrollView { content }.scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
                         } else {
                             content.frame(maxHeight: .infinity, alignment: .top)
                         }
@@ -77,7 +81,7 @@ struct MainView: View {
             Group {
                 switch page {
                 case .overview: OverviewPage(model: model)
-                case .gestures: GesturesPage(model: model)
+                case .gestures: GesturesPage(model: model, family: gestures.family, app: gestures.app)
                 case .band: BandPage(model: model)
                 case .readings: ReadingsPage(model: model)
                 case .cursor: CursorPage(model: model)

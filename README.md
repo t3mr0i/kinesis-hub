@@ -1,53 +1,58 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="design/kinesis-links-dark.svg">
-  <img src="design/kinesis-links.svg" width="80" alt="kinesis">
-</picture>
+# Kinesis Hub
 
-# kinesis
+Den Mac mit dem Meta Neural Band steuern. Basis ist [callbacked/kinesis](https://github.com/callbacked/kinesis) mit seiner Oberfläche. Dazu kommen Anpassungen aus anderen Forks und eigene Gesten pro App.
 
-use your meta neural band to control your mac
-
-
-
-
-https://github.com/user-attachments/assets/43ed6094-5c66-4992-aacd-e010dae3f4fa
-
-
-
-
-
-swipe between desktops, open mission control, control your music, and pinch + turn for volume or brightness. pick your own mappings, practice in setup, then keep it in the menu bar.
-
-built on some tinkering i did with astra in [neural-band-poc](https://github.com/callbacked/neural-band-poc) (feel free to go through that repo to do your own thing), so naturally i wanted to harness it to make it do something useful
-
-some things may act quirky or not work at all, if that is the case i would love to know why, but this is all highly experimental
-
-## run it
-**[factory reset](https://www.meta.com/help/ai-glasses/1481163499576351/) your band before you get started** (hold its button for about 16 seconds), so it starts fresh
-
-if this mac was paired with the band before, forget it under system settings › bluetooth too. an old entry there can cause pairing issues
-
-[download kinesis](https://github.com/callbacked/kinesis/releases/latest), open the dmg, and drag it into applications. needs macos 14+ and a neural band. works on apple silicon and intel.
-
-set your band in pairing mode, hit pair band, and sign in with meta once. allow bluetooth + accessibility when prompted, and accept the bluetooth pairing request from macos. enable controls and you're in.
-
-## why the meta sign-in
-
-the band only works with an owner that meta has enrolled. the meta ai app does that enrollment when you set up a band, and kinesis does the same enrollment for your mac. it opens meta's own sign-in page once and keeps the session token in your keychain. it only gets that token, not your password. once the band is enrolled, connecting doesn't need meta. forget this band clears the key and the sign-in.
-
-## build it
-
-xcode with swift 6.
+## Starten
 
 ```sh
-git clone https://github.com/callbacked/kinesis.git
-cd kinesis
 ./scripts/build.sh
 open dist/Kinesis.app
 ```
 
-quit kinesis before rebuilding. `./scripts/build.sh --dev` builds the same app with experiments and developer tools in it.
+Braucht macOS 14 und Xcode mit Swift 6. Vor dem Neubauen die App beenden.
 
-## license
+## Band koppeln
 
-[mit](LICENSE).
+Das Band hat immer nur einen Besitzer. Beim Koppeln wird der Mac der Besitzer, danach geht das Band an Brille und Handy erst wieder nach einem Zurücksetzen und neuem Einrichten in der Meta-App.
+
+1. Bluetooth am Handy und an der Brille ausschalten, falls das Band dort eingerichtet war.
+2. Band auf Werkseinstellungen setzen: Taste etwa 16 Sekunden halten. Einen alten Eintrag unter Systemeinstellungen › Bluetooth entfernen.
+3. Kopplungsmodus: Taste 3 Sekunden halten, bis das Licht blinkt.
+4. In der App auf **pair band** klicken, bei Meta anmelden und die Bluetooth-Anfrage von macOS annehmen.
+5. Bedienungshilfen für **Kinesis Hub** erlauben, dann **enable controls**.
+
+## Gesten
+
+| Geste | Voreinstellung |
+| --- | --- |
+| Daumen links / rechts | voriger / nächster Schreibtisch |
+| Daumen hoch | Mission Control |
+| Daumen runter | Escape |
+| Zeigefinger doppelt | Wiedergabe / Pause |
+| Mittelfinger doppelt | Ton aus / an |
+| Zeigefinger halten und Handgelenk drehen | Lautstärke |
+
+Alles lässt sich unter **gestures** ändern. Mit **add app** bekommt eine App eigene Gesten, die nur gelten, solange sie vorne ist. Was dort nicht gesetzt ist, bleibt wie überall. Browser, Keynote, PowerPoint, Musik-Apps und Vorschau bekommen beim Hinzufügen passende Vorschläge.
+
+**cursor** bewegt den Mauszeiger mit dem Arm, **write** schreibt Text mit dem Finger auf einer Fläche. Beides ist experimentell. Schreiben braucht ein Band, auf dem Metas Handschriftmodell liegt, und erkennt nur Englisch.
+
+## Was woher kommt
+
+| Teil | Quelle |
+| --- | --- |
+| App, Oberfläche, Protokoll, Kopplung, Cursor, Schreiben | [callbacked/kinesis](https://github.com/callbacked/kinesis) |
+| Neuere Band-Firmware (PSM 129, Verschlüsselung 26) | [PR 13](https://github.com/callbacked/kinesis/pull/13) von hariDasu, nach [band-core](https://gitlab.com/896kb/band-core) |
+| Wiederverbinden nach der Kopplung | [PR 15](https://github.com/callbacked/kinesis/pull/15) von dardevelin |
+| Eigene Tastenkürzel, Halten, Drehen pro Finger | [darushimo/kinesis](https://github.com/darushimo/kinesis) |
+| Schreiben auf neuerer Firmware, Build für Xcode 27 | [matthewnau/kinesis](https://github.com/matthewnau/kinesis) |
+| Idee der Profile pro App | [Shlok-Bhakta/bandit](https://github.com/Shlok-Bhakta/bandit) |
+
+Neues aus dem Original holen: `git fetch upstream && git merge upstream/main`.
+
+Der Protokollteil liegt getrennt in `Sources/KinesisCore` und benutzt keine Mac-Oberfläche. Er ist der Teil, den eine iPhone-App später übernehmen kann.
+
+Weitere Notizen: [Bedienung](docs/usage.md), [Protokoll](docs/protocol.md), [Anmeldung bei Meta](docs/enrollment.md).
+
+## Lizenz
+
+[MIT](LICENSE), wie das Original.

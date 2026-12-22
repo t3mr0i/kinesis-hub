@@ -121,7 +121,7 @@ struct PairingPresentation: Equatable {
                 detail = "this band isn’t claimed yet. pair band to finish."
             } else {
                 headline = "pair your band"
-                detail = "kinesis finds your band, signs you in with meta once, and claims it for this Mac."
+                detail = "kinesis finds your band, signs you in with meta once, and claims it for this Mac. your glasses and phone can’t use it after that."
             }
         }
         claimProgress = claim

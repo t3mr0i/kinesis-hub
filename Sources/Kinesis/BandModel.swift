@@ -128,7 +128,7 @@ final class BandModel: ObservableObject {
     @Published var developerMode = false {
         didSet {
             defaults.set(developerMode, forKey: "developerMode")
-            if !developerMode { rawEMGEnabled = false; setAirCursorEnabled(false) }
+            if !developerMode { rawEMGEnabled = false }
         }
     }
     @Published private(set) var airCursorEnabled = false {
@@ -171,7 +171,7 @@ final class BandModel: ObservableObject {
             airPointer.steadiness = cursorSteadiness
         }
     }
-    var canUseAirCursor: Bool { developerMode && live && controlsEnabled && handConfirmed && pendingHand == nil && !modelControlsUnavailable }
+    var canUseAirCursor: Bool { live && controlsEnabled && handConfirmed && pendingHand == nil && !modelControlsUnavailable }
     /// How far the forearm turns to cross the screen: measured by calibration, or the standard reach.
     @Published private(set) var pointerReach = PointerReach.standard(for: .right) {
         didSet { pointerHome.reset() }
@@ -296,8 +296,8 @@ final class BandModel: ObservableObject {
     }
 
     func setModelCaptureEnabled(_ enabled: Bool) throws {
-        guard !enabled || (live && developerMode) else {
-            throw KinesisError(message: "connect the band and turn on developer mode first.")
+        guard !enabled || live else {
+            throw KinesisError(message: "connect the band first.")
         }
         if enabled {
             guard !modelCaptureStatus.active, !modelRecoveryRequired,
@@ -354,6 +354,20 @@ final class BandModel: ObservableObject {
         }
     }
 
+    /// What gestures do differently while a particular app is in front.
+    @Published var appProfiles: [AppProfile] = [] {
+        didSet {
+            guard appProfiles != oldValue else { return }
+            if let data = try? JSONEncoder().encode(appProfiles) { defaults.set(data, forKey: "appProfiles") }
+            // A held shortcut must not outlive the setting that holds it.
+            releaseHeldShortcut()
+            resetDial()
+        }
+    }
+    /// The app in front, when it has a profile of its own.
+    @Published private(set) var activeApp: String?
+    private var frontApp: String?
+
     private let clock: () -> Double
     private let defaults: UserDefaults
     private let connection: any BandConnection
@@ -387,12 +401,13 @@ final class BandModel: ObservableObject {
     private var ticker: AnyCancellable?
     private var sleepObserver: AnyCancellable?
     private var wakeObserver: AnyCancellable?
+    private var frontAppObserver: AnyCancellable?
     private var sleeping = false
     private var quitting = false
     private var automaticStartPending = false
     private var retries = 0
-    private let connectionLog = Logger(subsystem: "local.callbacked.kinesis", category: "connection")
-    private let gestureLog = Logger(subsystem: "local.callbacked.kinesis", category: "gestures")
+    private let connectionLog = Logger(subsystem: "local.kinesis-hub", category: "connection")
+    private let gestureLog = Logger(subsystem: "local.kinesis-hub", category: "gestures")
     private var metricsAt = 0.0
     private var maxDeliveryDelay = 0.0
     private var maxInputGap = 0.0
@@ -565,6 +580,9 @@ final class BandModel: ObservableObject {
         if let saved = defaults.string(forKey: "middleDialTarget"), let target = DialTarget(rawValue: saved) { middleDialTarget = target }
         let middleSensitivity = defaults.double(forKey: "middleDialSensitivity")
         if (0.5...4).contains(middleSensitivity) { middleDialSensitivity = middleSensitivity }
+        if let data = defaults.data(forKey: "appProfiles"), let saved = try? JSONDecoder().decode([AppProfile].self, from: data) {
+            appProfiles = saved
+        }
         refreshIdentity()
         // Observers don't run during init, so apply what they would have.
         loadPointerReach()
@@ -582,6 +600,11 @@ final class BandModel: ObservableObject {
                 self.suspendActions()
                 self.connection.stop()
             }
+        }
+        frontAppObserver = workspaceNotifications.publisher(for: NSWorkspace.didActivateApplicationNotification).sink { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bundleID = app?.bundleIdentifier
+            Task { @MainActor in self?.appCameToFront(bundleID) }
         }
         wakeObserver = workspaceNotifications.publisher(for: NSWorkspace.didWakeNotification).sink { [weak self] _ in
             Task { @MainActor in
@@ -983,7 +1006,7 @@ final class BandModel: ObservableObject {
 
     func requestAccessibility() {
         lastAction = "Accessibility access needed"
-        error = "Enable Kinesis in Accessibility. If it is already enabled, quit and reopen Kinesis to refresh macOS’s approval."
+        error = "Enable Kinesis Hub in Accessibility. If it is already enabled, quit and reopen Kinesis Hub to refresh macOS’s approval."
         controls.requestAccess()
     }
 
@@ -1408,27 +1431,21 @@ final class BandModel: ObservableObject {
             // still works then, so writing can end the way it started.
             if modelCaptureStatus.active {
                 connectionLog.info("Gesture during a band model recording: \(gesture.label, privacy: .public)")
-                let bound: MacAction = switch gesture {
-                case .swipe(let direction): mappings[direction] ?? .none
-                case .tap(let tap): tapMappings[tap] ?? .none
-                }
-                if bound == .toggleHandwriting {
+                if action(for: gesture, in: activeApp) == .toggleHandwriting {
                     recognizedGesture = gesture
                     onToggleHandwriting?()
                     return
                 }
             }
             if airCursorEnabled { steadyCursor(until: now + 0.12) }
-            let action: MacAction
+            let action = action(for: gesture, in: activeApp)
             switch gesture {
             case .swipe(let direction):
                 lastDirection = direction
-                action = mappings[direction] ?? .none
             case .tap(let tap):
                 lastDirection = nil
                 // Releasing a wrist turn must not also trigger a tap on the finger that turned.
                 guard tap.finger != dialFinger || (now - lastDialAction > 0.6 && now - dialEndedAt > 0.7) else { return }
-                action = tapMappings[tap] ?? .none
             }
             lastGesture = gesture.label
             recognizedGesture = gesture
@@ -1442,7 +1459,7 @@ final class BandModel: ObservableObject {
                     return
                 }
                 // A release follows its hold closely, so it skips the gate's spacing.
-                guard controlsEnabled, action != .none, tapMappings[.hold(tap.finger)] != .holdShortcut,
+                guard controlsEnabled, action != .none, self.action(for: .tap(.hold(tap.finger)), in: activeApp) != .holdShortcut,
                       gate.allowsRelease(eventTime: message.receivedAt, now: now, live: live, trusted: controls.trusted) else {
                     return
                 }
@@ -1481,7 +1498,7 @@ final class BandModel: ObservableObject {
             let delta = bandHand == .left ? -rotation : rotation
             dialTurned = true
             dialTurns.send(delta)
-            let target = turnTarget(for: dialFinger)
+            let target = turnTarget(for: dialFinger, in: activeApp)
             guard controlsEnabled, dialArmed, target != .none,
                   dialGate.allows(eventTime: event.receivedAt, now: now, live: live, trusted: controls.trusted) else { return }
             let steps = dialRouter.turn(delta: delta, sensitivity: turnSensitivity(for: dialFinger), now: now)
@@ -2003,13 +2020,80 @@ final class BandModel: ObservableObject {
         pinchModes[finger] = mode
     }
 
-    /// What a finger's pinch + turn controls, and how far a turn goes.
-    func turnTarget(for finger: String) -> DialTarget {
-        finger == "middle" ? middleDialTarget : dialTarget
+    // MARK: Gestures by app. An app of nil means everywhere: the settings every app starts from.
+
+    func appCameToFront(_ bundleID: String?) {
+        frontApp = bundleID
+        refreshActiveApp()
     }
 
-    func setTurnTarget(_ target: DialTarget, for finger: String) {
-        if finger == "middle" { middleDialTarget = target } else { dialTarget = target }
+    private func refreshActiveApp() {
+        let next = profile(for: frontApp)?.bundleID
+        guard next != activeApp else { return }
+        // The hold and the turn began in the other app, and belong to it.
+        releaseHeldShortcut()
+        resetDial()
+        activeApp = next
+    }
+
+    func profile(for app: String?) -> AppProfile? {
+        app.flatMap { app in appProfiles.first { $0.bundleID == app } }
+    }
+
+    func addProfile(bundleID: String, name: String) {
+        guard profile(for: bundleID) == nil else { return }
+        appProfiles.append(.suggested(bundleID: bundleID, name: name))
+        refreshActiveApp()
+    }
+
+    func removeProfile(_ bundleID: String) {
+        appProfiles.removeAll { $0.bundleID == bundleID }
+        refreshActiveApp()
+    }
+
+    private func updateProfile(_ app: String, _ change: (inout AppProfile) -> Void) {
+        guard let index = appProfiles.firstIndex(where: { $0.bundleID == app }) else { return }
+        change(&appProfiles[index])
+    }
+
+    /// Whether an app has its own action for this gesture, rather than the one used everywhere.
+    func overrides(_ gesture: RecognizedGesture, in app: String?) -> Bool {
+        profile(for: app)?.actions[Self.shortcutKey(gesture)] != nil
+    }
+
+    func action(for gesture: RecognizedGesture, in app: String? = nil) -> MacAction {
+        if let own = profile(for: app)?.actions[Self.shortcutKey(gesture)] { return own }
+        return switch gesture {
+        case .swipe(let direction): mappings[direction] ?? .none
+        case .tap(let tap): tapMappings[tap] ?? .none
+        }
+    }
+
+    /// Sets a gesture's action. Nil gives an app back the action used everywhere.
+    func setAction(_ action: MacAction?, for gesture: RecognizedGesture, in app: String? = nil) {
+        if let app {
+            updateProfile(app) { $0.actions[Self.shortcutKey(gesture)] = action }
+            return
+        }
+        switch gesture {
+        case .swipe(let direction): mappings[direction] = action ?? MacAction.none
+        case .tap(let tap): tapMappings[tap] = action ?? MacAction.none
+        }
+    }
+
+    /// What a finger's pinch + turn controls, and how far a turn goes.
+    func turnTarget(for finger: String, in app: String? = nil) -> DialTarget {
+        profile(for: app)?.turns[finger] ?? (finger == "middle" ? middleDialTarget : dialTarget)
+    }
+
+    func setTurnTarget(_ target: DialTarget?, for finger: String, in app: String? = nil) {
+        if let app {
+            updateProfile(app) { $0.turns[finger] = target }
+        } else if finger == "middle" {
+            middleDialTarget = target ?? DialTarget.none
+        } else {
+            dialTarget = target ?? DialTarget.none
+        }
     }
 
     func turnSensitivity(for finger: String) -> Double {
@@ -2029,18 +2113,20 @@ final class BandModel: ObservableObject {
     }
 
     /// The shortcut recorded for a gesture, if any.
-    func recordedShortcut(for gesture: RecognizedGesture) -> KeyShortcut? {
-        recordedShortcuts[Self.shortcutKey(gesture)]
+    func recordedShortcut(for gesture: RecognizedGesture, in app: String? = nil) -> KeyShortcut? {
+        let key = Self.shortcutKey(gesture)
+        return overrides(gesture, in: app) ? profile(for: app)?.shortcuts[key] : recordedShortcuts[key]
     }
 
-    func setRecordedShortcut(_ shortcut: KeyShortcut?, for gesture: RecognizedGesture) {
-        recordedShortcuts[Self.shortcutKey(gesture)] = shortcut
+    func setRecordedShortcut(_ shortcut: KeyShortcut?, for gesture: RecognizedGesture, in app: String? = nil) {
+        if let app { updateProfile(app) { $0.shortcuts[Self.shortcutKey(gesture)] = shortcut } }
+        else { recordedShortcuts[Self.shortcutKey(gesture)] = shortcut }
     }
 
     /// An action as the app lists it, in lowercase: a recorded shortcut shows its keys as typed.
-    func label(of action: MacAction, for gesture: RecognizedGesture) -> String {
+    func label(of action: MacAction, for gesture: RecognizedGesture, in app: String? = nil) -> String {
         guard action.usesRecordedShortcut else { return action.title.lowercased() }
-        guard let shortcut = recordedShortcut(for: gesture) else { return "no shortcut recorded" }
+        guard let shortcut = recordedShortcut(for: gesture, in: app) else { return "no shortcut recorded" }
         return action == .holdShortcut ? "hold " + shortcut.display : shortcut.display
     }
 
@@ -2060,7 +2146,7 @@ final class BandModel: ObservableObject {
             dispatch(action)
             return
         }
-        guard let shortcut = recordedShortcut(for: gesture) else {
+        guard let shortcut = recordedShortcut(for: gesture, in: activeApp) else {
             connectionLog.notice("No shortcut recorded for \(gesture.label, privacy: .public)")
             lastAction = "No shortcut recorded for \(gesture.label.lowercased())"
             return
@@ -2085,9 +2171,8 @@ final class BandModel: ObservableObject {
     }
 
     private func dispatch(_ action: MacAction, count: Int = 1) {
-        // Kinesis's own switches, only in developer mode.
+        // Kinesis's own switches.
         if action.isKinesisSwitch {
-            guard developerMode else { return }
             switch action {
             case .toggleAirCursor:
                 setAirCursorEnabled(!airCursorEnabled)

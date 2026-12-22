@@ -90,7 +90,7 @@ final class NativeBandConnection: NSObject, BandConnection,
     private var identityRejected: Set<String> = []
     private var lease: Int32 = -1
     private var activity: NSObjectProtocol?
-    private let log = Logger(subsystem: "local.callbacked.kinesis", category: "bluetooth")
+    private let log = Logger(subsystem: "local.kinesis-hub", category: "bluetooth")
     private let serviceID = CBUUID(string: "FEB8")
     private let psmID = CBUUID(string: "2D41DA7C-82B6-42AA-B34E-E2E01DF8CC1A")
     private let batteryServiceID = CBUUID(string: "180F")
@@ -340,7 +340,7 @@ final class NativeBandConnection: NSObject, BandConnection,
         guard central === self.central, !disconnecting else { return }
         guard central.state == .poweredOn else {
             switch central.state {
-            case .unauthorized: fail(KinesisError(message: "Allow Bluetooth access for Kinesis in System Settings"))
+            case .unauthorized: fail(KinesisError(message: "Allow Bluetooth access for Kinesis Hub in System Settings"))
             case .unsupported: fail(KinesisError(message: "Bluetooth is unsupported on this Mac"))
             case .poweredOff: fail(KinesisError(message: "Turn Bluetooth on to connect your band"))
             case .resetting: if peripheral != nil { fail(KinesisError(message: "Bluetooth is restarting")) }

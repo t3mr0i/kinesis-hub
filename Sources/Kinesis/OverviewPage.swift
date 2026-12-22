@@ -87,19 +87,15 @@ private struct GestureCaption: View {
 
     private var action: String? {
         guard model.live else { return nil }
-        let mapped: MacAction?
         if model.dialEngaged {
-            let target = model.turnTarget(for: model.dialFinger)
-            return target == .none ? "unassigned" : target.title.lowercased()
+            let target = model.turnTarget(for: model.dialFinger, in: model.activeApp)
+            return target == .none ? "no action" : target.title.lowercased()
         }
         guard let gesture = model.recognizedGesture else { return nil }
-        switch gesture {
-        case .swipe(let direction): mapped = model.mappings[direction]
-        case .tap(let tap): mapped = model.tapMappings[tap]
-        }
-        let bound = mapped ?? MacAction.none
-        if case .tap(let tap) = gesture, tap.action == "holdrelease", model.tapMappings[.hold(tap.finger)] == .holdShortcut { return "let go of the shortcut" }
-        return bound == .none ? "unassigned" : model.label(of: bound, for: gesture)
+        let bound = model.action(for: gesture, in: model.activeApp)
+        if case .tap(let tap) = gesture, tap.action == "holdrelease",
+           model.action(for: .tap(.hold(tap.finger)), in: model.activeApp) == .holdShortcut { return "let go of the shortcut" }
+        return bound == .none ? "no action" : model.label(of: bound, for: gesture, in: model.activeApp)
     }
 
     var body: some View {
@@ -117,7 +113,7 @@ private struct GestureCaption: View {
                         Text(model.controlsEnabled ? action : "paused · " + action)
                     }
                     .font(KinesisType.label)
-                    .foregroundStyle(model.controlsEnabled && action != "unassigned" ? KinesisStyle.accent : KinesisStyle.secondary)
+                    .foregroundStyle(model.controlsEnabled && action != "no action" ? KinesisStyle.accent : KinesisStyle.secondary)
                     .opacity(0.5 + 0.5 * glow)
                 }
             }
@@ -143,27 +139,28 @@ private struct GestureMap: View {
 
     private var entries: [Entry] {
         var rows: [Entry] = []
+        let app = model.activeApp
         for direction in SwipeDirection.allCases {
-            let action = model.mappings[direction] ?? .none
+            let action = model.action(for: .swipe(direction), in: app)
             guard action != .none else { continue }
             rows.append(Entry(id: direction.rawValue, symbol: direction.symbol, gesture: direction.label.lowercased(),
-                              action: model.label(of: action, for: .swipe(direction)), fired: .swipe(direction)))
+                              action: model.label(of: action, for: .swipe(direction), in: app), fired: .swipe(direction)))
         }
         for tap in TapGesture.allCases {
-            let action = model.tapMappings[tap] ?? .none
+            let action = model.action(for: .tap(tap), in: app)
             // A finger that turns has no pinch of its own; its dial gets a row below.
             if tap.isPinch && model.pinchMode(for: tap.finger) == .pinchAndTurn { continue }
             // A pinch is deliberate, so it has a row even before it has an action. Single
             // taps happen by accident, so they stay out until you give them one.
             guard action != .none || tap.action == "hold" else { continue }
             // While the pinch holds a shortcut, its release only lets go.
-            if tap.action == "holdrelease" && model.tapMappings[.hold(tap.finger)] == .holdShortcut { continue }
+            if tap.action == "holdrelease" && model.action(for: .tap(.hold(tap.finger)), in: app) == .holdShortcut { continue }
             rows.append(Entry(id: tap.rawValue, symbol: tap.symbol, gesture: tap.label.lowercased(),
-                              action: action == .none ? "unassigned" : model.label(of: action, for: .tap(tap)),
+                              action: action == .none ? "no action" : model.label(of: action, for: .tap(tap), in: app),
                               assigned: action != .none, fired: .tap(tap)))
         }
         for finger in ["index", "middle"] where model.pinchMode(for: finger) == .pinchAndTurn {
-            let target = model.turnTarget(for: finger)
+            let target = model.turnTarget(for: finger, in: app)
             guard target != .none else { continue }
             rows.append(Entry(id: "dial." + finger, symbol: "dial.low", gesture: finger + " pinch + turn",
                               action: target.title.lowercased(), held: model.dialEngaged && model.live && model.dialFinger == finger))
@@ -173,7 +170,7 @@ private struct GestureMap: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionLabel(text: "your gestures").padding(.leading, 12)
+            SectionLabel(text: model.profile(for: model.activeApp).map { "your gestures in " + $0.name } ?? "your gestures").padding(.leading, 12)
             if entries.isEmpty {
                 Text("nothing assigned yet. pick actions under gestures.")
                     .font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary).padding(.leading, 12)

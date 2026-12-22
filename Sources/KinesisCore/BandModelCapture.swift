@@ -297,7 +297,6 @@ final class BandModelCapture {
                     }
                     valueFields[s] = found.field
                     let value = try ProtoFields(found.data).integer(1)
-                    modelDebugLog("value setting=\(pending.setting) readField=\(found.field) value=\(value)")
                     if case .read(_, let expected) = pending.operation {
                         guard value == expected else { throw BandProtocolError("model setting readback did not match") }
                     }

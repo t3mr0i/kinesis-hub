@@ -58,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct KinesisApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     var body: some Scene {
-        Window("Kinesis", id: "main") {
+        Window("Kinesis Hub", id: "main") {
             MainView(model: delegate.model)
         }
         .defaultSize(width: 980, height: 730)
@@ -119,7 +119,7 @@ private struct BandMenu: View {
         if model.live || model.wantsConnection {
             Button("disconnect") { model.disconnect() }
         }
-        if model.developerMode {
+        if model.live {
             Toggle("air cursor", isOn: Binding(get: { model.airCursorEnabled }, set: { model.setAirCursorEnabled($0) }))
                 .disabled(!model.airCursorEnabled && !model.canUseAirCursor)
             Button("handwriting") {

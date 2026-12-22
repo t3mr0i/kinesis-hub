@@ -128,6 +128,16 @@ private struct AllowedControls: MacControls {
         return result
     }
 
+    func withApps() throws -> BandModel {
+        let result = try model(paired: true, live: true)
+        result.addProfile(bundleID: "com.apple.Safari", name: "Safari")
+        result.addProfile(bundleID: "com.apple.Music", name: "Music")
+        result.addProfile(bundleID: "com.apple.Preview", name: "Preview")
+        return result
+    }
+    let inSafari = try withApps()
+    inSafari.appCameToFront("com.apple.Safari")
+
     let smallest = CGSize(width: 920, height: 660)
     var edges: [(String, AnyView)] = [
         ("cursor-ready", AnyView(MainView(model: try readings(active: false), page: .cursor, scrolls: false))),
@@ -137,6 +147,10 @@ private struct AllowedControls: MacControls {
         ("edge-strained-band", AnyView(MainView(model: try strained(), page: .band, scrolls: false))),
         ("edge-waiting-for-macos", AnyView(MainView(model: try waitingForMacOS(), page: .band, scrolls: false))),
     ]
+    edges.append(("gestures-everywhere", AnyView(MainView(model: try withApps(), page: .gestures, scrolls: false))))
+    edges.append(("gestures-safari", AnyView(MainView(model: try withApps(), page: .gestures, scrolls: false, gestures: ("swipe", "com.apple.Safari")))))
+    edges.append(("gestures-safari-pinch", AnyView(MainView(model: try withApps(), page: .gestures, scrolls: false, gestures: ("pinch", "com.apple.Safari")))))
+    edges.append(("overview-in-safari", AnyView(MainView(model: inSafari, scrolls: false))))
     edges.append(("write-ready", AnyView(MainView(model: try readings(active: false), page: .write, scrolls: false))))
     let windows: [(String, AnyView)] = [
         ("overview-live", AnyView(MainView(model: try model(paired: true, live: true), scrolls: false))),

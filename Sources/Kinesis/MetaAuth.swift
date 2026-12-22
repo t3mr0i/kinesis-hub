@@ -197,7 +197,7 @@ struct MetaSessionStore: MetaSessionStoring {
     private let service: String
     private let account: String
 
-    init(service: String = "local.callbacked.kinesis.meta", account: String = "session") {
+    init(service: String = "local.kinesis-hub.meta", account: String = "session") {
         self.service = service
         self.account = account
     }

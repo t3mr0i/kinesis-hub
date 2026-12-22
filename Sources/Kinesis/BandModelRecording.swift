@@ -108,11 +108,11 @@ import KinesisCore
     }
     var isRunning: Bool { phase == .preparing || phase == .recording || phase == .restoring }
     var done: Bool { phase == .done }
-    var ready: Bool { model.live && model.developerMode && !model.modelControlsUnavailable }
+    var ready: Bool { model.live && !model.modelControlsUnavailable }
 
     func start() {
         guard !isRunning else { return }
-        guard ready else { problem = "connect the band and turn on developer mode first."; return }
+        guard ready else { problem = "connect the band first."; return }
         guard model.rawRecordingURL == nil else { problem = "stop the other recording first."; return }
         // Guided tests and trackpad recordings exist to save their signals.
         guard saves || (mode == .handwriting && !guidedHandwriting) else { problem = "this build doesn’t record."; return }

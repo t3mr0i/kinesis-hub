@@ -36,7 +36,7 @@ struct MacShortcuts: MacControls {
     var displaySize: CGSize { NSScreen.main?.frame.size ?? CGSize(width: 1440, height: 900) }
 
     func moveCursor(to point: CGPoint, dragging button: CGMouseButton?) throws -> CGPoint {
-        guard trusted else { throw KinesisError(message: "Allow Kinesis in Accessibility to move the cursor.") }
+        guard trusted else { throw KinesisError(message: "Allow Kinesis Hub in Accessibility to move the cursor.") }
         guard point.x.isFinite, point.y.isFinite else { return cursorLocation ?? point }
         let displays = NSScreen.screens.compactMap { screen -> CGRect? in
             guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
@@ -69,7 +69,7 @@ struct MacShortcuts: MacControls {
     }
 
     func mouseButton(_ button: CGMouseButton, down: Bool, clicks: Int, at point: CGPoint?) throws {
-        guard trusted else { throw KinesisError(message: "Allow Kinesis in Accessibility to click.") }
+        guard trusted else { throw KinesisError(message: "Allow Kinesis Hub in Accessibility to click.") }
         guard let location = point ?? CGEvent(source: nil)?.location else { return }
         try Self.buttonEvent(button, down: down, clicks: clicks, at: location).post(tap: .cghidEventTap)
     }
@@ -93,7 +93,14 @@ struct MacShortcuts: MacControls {
 
     func post(_ action: MacAction) throws {
         guard action != .none else { return }
-        guard trusted else { throw KinesisError(message: "Allow Kinesis in Accessibility to use Mac controls.") }
+        guard trusted else { throw KinesisError(message: "Allow Kinesis Hub in Accessibility to use Mac controls.") }
+        if let lines = action.scrollLines {
+            guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0) else {
+                throw KinesisError(message: "macOS couldn't create the scroll")
+            }
+            event.post(tap: .cghidEventTap)
+            return
+        }
         let (down, up) = try Self.events(for: action)
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
@@ -108,7 +115,7 @@ struct MacShortcuts: MacControls {
     static let shortestPress = 0.08
 
     func press(_ shortcut: KeyShortcut, down: Bool) throws {
-        guard trusted else { throw KinesisError(message: "Allow Kinesis in Accessibility to use Mac controls.") }
+        guard trusted else { throw KinesisError(message: "Allow Kinesis Hub in Accessibility to use Mac controls.") }
         let now = ProcessInfo.processInfo.systemUptime
         if !down, let pressed = Self.pressedAt.removeValue(forKey: shortcut) {
             let wait = Self.shortestPress - (now - pressed)
@@ -204,6 +211,8 @@ struct MacShortcuts: MacControls {
         case .brightnessDown: mediaKey = Int(NX_KEYTYPE_BRIGHTNESS_DOWN)
         case .mute: mediaKey = Int(NX_KEYTYPE_MUTE)
         case .playPause: mediaKey = Int(NX_KEYTYPE_PLAY)
+        case .nextTrack: mediaKey = Int(NX_KEYTYPE_NEXT)
+        case .previousTrack: mediaKey = Int(NX_KEYTYPE_PREVIOUS)
         default: mediaKey = nil
         }
         if let mediaKey {
@@ -228,6 +237,7 @@ struct MacShortcuts: MacControls {
         if action.usesCommand { flags.insert(.maskCommand) }
         if action.usesControl { flags.insert(.maskControl) }
         if action.usesShift { flags.insert(.maskShift) }
+        if action == .showDesktop { flags.insert(.maskSecondaryFn) }
         // Arrow events carry function/numeric-pad flags that macOS needs for its system shortcuts.
         down.flags.formUnion(flags)
         up.flags.formUnion(flags)

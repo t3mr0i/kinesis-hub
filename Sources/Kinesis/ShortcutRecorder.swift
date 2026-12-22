@@ -103,7 +103,7 @@ final class ShortcutCapture: ObservableObject {
     private var keysDown: Set<UInt16> = []
     /// Only one recorder listens at a time.
     fileprivate static weak var active: ShortcutCapture?
-    private static let log = Logger(subsystem: "local.callbacked.kinesis", category: "shortcuts")
+    private static let log = Logger(subsystem: "local.kinesis-hub", category: "shortcuts")
 
     func start(_ done: @escaping (Outcome) -> Void) {
         Self.active?.cancel()

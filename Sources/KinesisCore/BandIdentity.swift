@@ -30,7 +30,7 @@ public struct BandIdentityMismatchError: LocalizedError, Sendable {
 /// representation, plus the optional band identity public key. Key bytes never
 /// appear in logs.
 public enum BandIdentity {
-    private static let service = "local.callbacked.kinesis.identity"
+    private static let service = "local.kinesis-hub.identity"
     private static let bandKeySuffix = ".band"
 
     public struct Record: Sendable {

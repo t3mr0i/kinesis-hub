@@ -126,7 +126,7 @@ private let testIdentity = BandIdentityInfo(
 }
 
 @Test @MainActor func theSessionStoreRoundTripsThroughTheKeychain() throws {
-    let store = MetaSessionStore(service: "local.callbacked.kinesis.tests",
+    let store = MetaSessionStore(service: "local.kinesis-hub.tests",
                                  account: "session-\(UUID().uuidString)")
     defer { store.deleteSession() }
     #expect(!store.hasSavedSession() && store.restoreSession() == nil)

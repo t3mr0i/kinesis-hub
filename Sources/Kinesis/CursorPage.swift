@@ -38,7 +38,7 @@ struct CursorPage: View {
                   changed: model.cursorSpeed != PointerReach.standardSpeed, reset: { model.cursorSpeed = PointerReach.standardSpeed }) {
                 PillSlider(value: $model.cursorSpeed, range: PointerReach.speeds, step: 5, label: "Pointer speed")
             }
-            Lever(title: "flick boost", value: String(format: "%.1f×", model.cursorFlickBoost), slower: "even", faster: "more boost",
+            Lever(title: "flick boost", value: model.cursorFlickBoost.formatted(.number.precision(.fractionLength(1))) + "×", slower: "even", faster: "more boost",
                   changed: abs(model.cursorFlickBoost - PointerAcceleration.fastFactor) > 0.01,
                   reset: { model.cursorFlickBoost = PointerAcceleration.fastFactor }) {
                 PillSlider(value: $model.cursorFlickBoost, range: PointerAcceleration.flickBoosts, step: 0.1, label: "Flick boost")

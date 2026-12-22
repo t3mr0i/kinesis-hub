@@ -65,7 +65,7 @@ struct HandSceneView: NSViewRepresentable {
         let view = SCNView()
         view.scene = context.coordinator.scene
         view.backgroundColor = .clear
-        view.antialiasingMode = .multisampling4X
+        view.antialiasingMode = .multisampling8X
         view.preferredFramesPerSecond = 60
         view.rendersContinuously = false
         view.setAccessibilityElement(false)
@@ -133,8 +133,8 @@ struct HandSceneView: NSViewRepresentable {
                     // A white hand on the light field: nearly flat, with just enough cool shadow
                     // and edge to read. On the dark field it is
                     // porcelain in low light, a few steps above the ground, never a white cutout.
-                    float3 paleLight = mix(float3(0.99, 0.99, 0.992), float3(0.72, 0.745, 0.775), 1.0 - shade);
-                    paleLight *= 1.0 - 0.3 * rim;
+                    float3 paleLight = mix(float3(0.99, 0.99, 0.992), float3(0.62, 0.65, 0.69), 1.0 - shade);
+                    paleLight *= 1.0 - 0.42 * rim;
                     float3 paleDark = mix(float3(0.63, 0.655, 0.68), float3(0.215, 0.232, 0.25), 1.0 - shade);
                     paleDark += 0.10 * rim;
                     float3 skin = mix(paleLight, paleDark, darkAppearance);

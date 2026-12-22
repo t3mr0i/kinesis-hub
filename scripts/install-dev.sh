@@ -16,7 +16,7 @@ KINESIS_SIGNING_IDENTITY="${KINESIS_SIGNING_IDENTITY:-$developer_id}" ./scripts/
 # Quit whichever Kinesis is running, dev or release. Two at once fight over the band.
 for _ in $(seq 20); do
     pgrep -x Kinesis >/dev/null || break
-    osascript -e 'tell application id "local.callbacked.kinesis" to quit' >/dev/null 2>&1 || true
+    osascript -e 'tell application id "local.kinesis-hub" to quit' >/dev/null 2>&1 || true
     sleep 1
 done
 if pgrep -x Kinesis >/dev/null; then

@@ -101,10 +101,13 @@ struct Pulse<Content: View>: View {
 struct Choice<Value: Hashable>: Identifiable {
     let value: Value
     let title: String
+    /// The heading it sits under in a long menu. Empty for none.
+    let group: String
     var id: Value { value }
-    init(_ value: Value, _ title: String) {
+    init(_ value: Value, _ title: String, group: String = "") {
         self.value = value
         self.title = title
+        self.group = group
     }
 }
 
@@ -154,23 +157,37 @@ struct PillMenu<Value: Hashable>: View {
     let selection: Value
     let select: (Value) -> Void
     var label = ""
+    /// Reads as a default rather than a choice, such as an app that does what every app does.
+    var quiet = false
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The headings, in the order their first options come.
+    private var groups: [String] {
+        options.map(\.group).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    private func items(_ group: String) -> some View {
+        ForEach(options.filter { $0.group == group }) { option in
+            Button {
+                select(option.value)
+            } label: {
+                if option.value == selection { Label(option.title, systemImage: "checkmark") }
+                else { Text(option.title) }
+            }
+        }
+    }
+
     var body: some View {
         Menu {
-            ForEach(options) { option in
-                Button {
-                    select(option.value)
-                } label: {
-                    if option.value == selection { Label(option.title, systemImage: "checkmark") }
-                    else { Text(option.title) }
-                }
+            ForEach(groups, id: \.self) { group in
+                if group.isEmpty { items(group) } else { Section(group) { items(group) } }
             }
         } label: {
             HStack(spacing: 10) {
                 Text(options.first { $0.value == selection }?.title ?? "")
                     .font(KinesisType.label).lineLimit(1)
+                    .foregroundStyle(quiet ? KinesisStyle.secondary : KinesisStyle.ink)
                 Rectangle().fill(KinesisStyle.line).frame(width: 0.75, height: 13)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(KinesisStyle.secondary)
@@ -205,7 +222,7 @@ struct KinesisToggleStyle: ToggleStyle {
                 }
                 .animation(reduceMotion ? nil : KinesisMotion.select, value: configuration.isOn)
         }
-        .buttonStyle(.plain).opacity(enabled ? 1 : 0.45)
+        .buttonStyle(.plain).opacity(enabled ? 1 : 0.75)
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
     }
 }

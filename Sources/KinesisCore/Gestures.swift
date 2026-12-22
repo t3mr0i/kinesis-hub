@@ -209,8 +209,8 @@ public enum PinchMode: String, CaseIterable, Identifiable, Sendable {
     public var title: String { self == .pinch ? "pinch" : "pinch + turn" }
 }
 
-public enum DialTarget: String, CaseIterable, Identifiable, Sendable {
-    case none, volume, brightness
+public enum DialTarget: String, CaseIterable, Codable, Identifiable, Sendable {
+    case none, volume, brightness, scroll, zoom
     public var id: String { rawValue }
     public var title: String { self == .none ? "No action" : rawValue.capitalized }
     public func action(increasing: Bool) -> MacAction {
@@ -218,6 +218,8 @@ public enum DialTarget: String, CaseIterable, Identifiable, Sendable {
         case .none: .none
         case .volume: increasing ? .volumeUp : .volumeDown
         case .brightness: increasing ? .brightnessUp : .brightnessDown
+        case .scroll: increasing ? .scrollDown : .scrollUp
+        case .zoom: increasing ? .zoomIn : .zoomOut
         }
     }
 }
@@ -252,12 +254,16 @@ public struct DialRouter: Sendable {
 public enum MacAction: String, CaseIterable, Codable, Identifiable, Sendable {
     case none, previousDesktop, nextDesktop, missionControl, dismiss, previousWindow, nextWindow, previousTab, nextTab
     case playPause, mute, volumeUp, volumeDown, brightnessUp, brightnessDown
+    case nextTrack, previousTrack
+    case appWindows, showDesktop, lastApp, spotlight
+    case back, forward, zoomIn, zoomOut, scrollUp, scrollDown
+    case leftArrow, rightArrow, space, returnKey
     /// A shortcut you record for this gesture. The keys live with the gesture, not here.
     case keyboardShortcut
     /// A recorded shortcut held down from the start of a hold until its release,
     /// like a push-to-talk key. Only a hold can do this.
     case holdShortcut
-    /// Kinesis's own switches, offered in developer mode. They send no shortcut.
+    /// Kinesis's own switches. They send no shortcut.
     case toggleAirCursor, toggleHandwriting
     public var id: String { rawValue }
     /// Handled by Kinesis itself, not posted to the Mac.
@@ -281,6 +287,22 @@ public enum MacAction: String, CaseIterable, Codable, Identifiable, Sendable {
         case .volumeDown: "Volume down"
         case .brightnessUp: "Brightness up"
         case .brightnessDown: "Brightness down"
+        case .nextTrack: "Next track"
+        case .previousTrack: "Previous track"
+        case .appWindows: "All windows of this app"
+        case .showDesktop: "Show desktop"
+        case .lastApp: "Last used app"
+        case .spotlight: "Spotlight"
+        case .back: "Back"
+        case .forward: "Forward"
+        case .zoomIn: "Zoom in"
+        case .zoomOut: "Zoom out"
+        case .scrollUp: "Scroll up"
+        case .scrollDown: "Scroll down"
+        case .leftArrow: "Left arrow"
+        case .rightArrow: "Right arrow"
+        case .space: "Space"
+        case .returnKey: "Return"
         case .keyboardShortcut: "Keyboard shortcut…"
         case .holdShortcut: "Hold a shortcut while pinching…"
         case .toggleAirCursor: "Air cursor on / off"
@@ -302,23 +324,72 @@ public enum MacAction: String, CaseIterable, Codable, Identifiable, Sendable {
         case .mute: "mute"
         case .volumeUp, .brightnessUp: "+"
         case .volumeDown, .brightnessDown: "−"
+        case .nextTrack: "⏭"
+        case .previousTrack: "⏮"
+        case .appWindows: "⌃ ↓"
+        case .showDesktop: "fn F11"
+        case .lastApp: "⌘ ⇥"
+        case .spotlight: "⌘ space"
+        case .back: "⌘ ←"
+        case .forward: "⌘ →"
+        case .zoomIn: "⌘ +"
+        case .zoomOut: "⌘ −"
+        case .scrollUp: "↑"
+        case .scrollDown: "↓"
+        case .leftArrow: "←"
+        case .rightArrow: "→"
+        case .space: "space"
+        case .returnKey: "return"
         case .keyboardShortcut, .holdShortcut, .toggleAirCursor, .toggleHandwriting: "—"
         }
     }
     public var keyCode: UInt16? {
         switch self {
         case .none, .playPause, .mute, .volumeUp, .volumeDown, .brightnessUp, .brightnessDown,
+             .nextTrack, .previousTrack, .scrollUp, .scrollDown,
              .keyboardShortcut, .holdShortcut, .toggleAirCursor, .toggleHandwriting: nil
         case .previousDesktop: 123
         case .nextDesktop: 124
         case .missionControl: 126
         case .dismiss: 53
         case .previousWindow, .nextWindow: 50
-        case .previousTab, .nextTab: 48
+        case .previousTab, .nextTab, .lastApp: 48
+        case .appWindows: 125
+        case .showDesktop: 103
+        case .spotlight, .space: 49
+        case .back, .leftArrow: 123
+        case .forward, .rightArrow: 124
+        // The keypad's + and −: they zoom whatever the keyboard layout, where the main
+        // row's = and - move around, as on a German keyboard.
+        case .zoomIn: 69
+        case .zoomOut: 78
+        case .returnKey: 36
         }
     }
-    public var usesCommand: Bool { self == .previousWindow || self == .nextWindow }
-    public var usesControl: Bool { [.previousDesktop, .nextDesktop, .missionControl, .previousTab, .nextTab].contains(self) }
+    public var usesCommand: Bool {
+        [.previousWindow, .nextWindow, .lastApp, .spotlight, .back, .forward, .zoomIn, .zoomOut].contains(self)
+    }
+    public var usesControl: Bool { [.previousDesktop, .nextDesktop, .missionControl, .appWindows, .previousTab, .nextTab].contains(self) }
+    /// Lines to scroll, up being positive. Nil for anything that does not scroll.
+    public var scrollLines: Int32? {
+        switch self {
+        case .scrollUp: 3
+        case .scrollDown: -3
+        default: nil
+        }
+    }
+    /// Where the action sits in the picker.
+    public var group: String {
+        switch self {
+        case .none: ""
+        case .previousDesktop, .nextDesktop, .missionControl, .appWindows, .showDesktop, .lastApp, .spotlight: "Mac"
+        case .previousWindow, .nextWindow, .previousTab, .nextTab, .back, .forward, .dismiss: "windows and tabs"
+        case .playPause, .previousTrack, .nextTrack, .mute, .volumeUp, .volumeDown, .brightnessUp, .brightnessDown: "media and display"
+        case .scrollUp, .scrollDown, .zoomIn, .zoomOut, .leftArrow, .rightArrow, .space, .returnKey: "scroll and keys"
+        case .keyboardShortcut, .holdShortcut: "your own"
+        case .toggleAirCursor, .toggleHandwriting: "band"
+        }
+    }
     public var usesShift: Bool { self == .previousWindow || self == .previousTab }
 }
 
