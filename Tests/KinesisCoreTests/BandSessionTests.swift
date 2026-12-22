@@ -685,6 +685,37 @@ private func streamReply(id: UInt64, raw: UInt64 = 0) -> Data {
     #expect(ack.requests.map(\.channel) == [0x8007])
 }
 
+/// Build 75 answers the configuration read with an empty `0x0300c003`: no configuration service.
+@Test func liveEMGStartsAtOnceOnABandWithoutTheConfigurationService() throws {
+    var peer = try Peer()
+    _ = try peer.exchange(channel: 5, kind: 0x02000315, payload: streamReply(id: 3))
+    _ = try peer.requests(peer.session.setRawEMGEnabled(true, at: 100))
+    let missing = try peer.exchange(channel: 7, kind: 0x0300c003)
+    #expect(missing.events.contains { if case .rawEMGConfiguration(let config) = $0.payload { config.isSupported } else { false } })
+    #expect(missing.requests.map(\.channel) == [0x8005])
+    #expect(try peer.session.flushReadings(at: 104).outgoing.isEmpty)
+}
+
+/// Without any answer the readings go on with the known layout after 3 s.
+@Test func liveEMGStartsWithoutAConfigurationAnswer() throws {
+    var peer = try Peer()
+    _ = try peer.exchange(channel: 5, kind: 0x02000315, payload: streamReply(id: 3))
+    _ = try peer.requests(peer.session.setRawEMGEnabled(true, at: 100))
+    #expect(try peer.session.flushReadings(at: 102).outgoing.isEmpty)
+    let skipped = try peer.session.flushReadings(at: 103)
+    #expect(skipped.events.contains { if case .rawEMGConfiguration(let config) = $0.payload { config.isSupported } else { false } })
+    #expect(try #require(peer.requests(skipped.outgoing).first).payload == BandWire.field(1, 8) + BandWire.field(4, Data()))
+    #expect(try peer.session.flushReadings(at: 103.1).outgoing.isEmpty)
+    #expect(try peer.exchange(channel: 5, kind: 0x02000315, payload: streamReply(id: 8), now: 3.2).requests.count == 1)
+    let on = try peer.exchange(channel: 5, kind: 0x02000315, payload: streamReply(id: 9, raw: 1), now: 3.3)
+    #expect(on.events.contains { if case .rawEMGState(true) = $0.payload { true } else { false } })
+    // Off, then on again: the band isn't asked a second time.
+    _ = try peer.requests(peer.session.setRawEMGEnabled(false, at: 104))
+    _ = try peer.exchange(channel: 5, kind: 0x02000315, payload: streamReply(id: 10), now: 4.1)
+    #expect(try peer.session.setRawEMGEnabled(true, at: 105).isEmpty)
+    #expect(try peer.requests(peer.session.flushReadings(at: 105).outgoing).map(\.channel) == [0x8005])
+}
+
 @Test func EMGTimeoutAndRejectionDoNotDiscardTheGestureSubscription() throws {
     var peer = try Peer()
     _ = try peer.exchange(channel: 5, kind: 0x02000315, payload: streamReply(id: 3))

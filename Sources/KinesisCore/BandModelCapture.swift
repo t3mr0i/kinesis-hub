@@ -1,4 +1,7 @@
 import Foundation
+import os
+
+private let log = Logger(subsystem: "local.kinesis-hub", category: "model")
 
 /// Original inference payload plus its schema fields. Output indices are not character labels.
 public struct BandInferenceSample: Sendable {
@@ -77,6 +80,9 @@ final class BandModelCapture {
     struct Request {
         let id: UInt64
         let operation: Operation
+        /// Nothing on the band changes with these, so a missing answer only skips them: some
+        /// settings never answer a lookup, and the configuration is only kept with a recording.
+        var optional: Bool { operation == .lookup || operation == .config }
         /// The band setting id the request targets (lookup candidate, or the resolved id).
         let setting: UInt64
         /// The value's write field, once the band's response has revealed it (nil → fallback).
@@ -183,8 +189,8 @@ final class BandModelCapture {
             }
         }
         if let pending, time >= pending.deadline {
-            if pending.operation == .lookup {
-                // Some settings never answer a lookup: ask the next one.
+            log.error("Band model request unanswered: \(String(describing: pending.operation), privacy: .public), setting \(pending.setting, privacy: .public)")
+            if pending.optional {
                 self.pending = nil
             } else {
                 fail("the band did not answer a model request", at: time)
@@ -217,7 +223,7 @@ final class BandModelCapture {
             }
             if case .streams(let wanted) = operation { streamTouched = true; streamWanted = wanted }
             if case .write = operation { mutated = true }
-            return send(operation, setting: settingID, deadline: time + 5)
+            return send(operation, setting: settingID, deadline: time + (operation == .config ? 2 : 5))
         }
         if status.phase == .restoring { complete(at: time) }
         else if status.phase == .preparing, samples >= 5, time - lastSample < 2 {
@@ -257,8 +263,8 @@ final class BandModelCapture {
             let fields = try ProtoFields(payload)
             guard try fields.integer(1) == pending.id else { return false }
             let ok = ((try? fields.integer(2)) == 1) && time < pending.deadline
-            if !ok, pending.operation == .lookup {
-                // A setting that won't describe itself: skip it.
+            if !ok { log.error("Band model request refused: \(String(describing: pending.operation), privacy: .public), setting \(pending.setting, privacy: .public)") }
+            if !ok, pending.optional {
                 self.pending = nil
                 return true
             }
@@ -305,11 +311,22 @@ final class BandModelCapture {
                     }
                 }
             case .config:
-                _ = try ProtoFields(fields.bytes(6))
+                guard (try? ProtoFields(fields.bytes(6))) != nil else { break }
                 events.append(BandEvent(.inferenceConfiguration(payload), at: time))
+            }
+            if pending.operation != .lookup {
+                log.info("Band model request answered: \(String(describing: pending.operation), privacy: .public), setting \(pending.setting, privacy: .public)")
             }
             self.pending = nil
         } catch { fail(error.localizedDescription, at: time) }
+        return true
+    }
+
+    /// The band refused to open the service a request went to: there is no answer to wait for.
+    func rejected(channel: UInt16, at time: Double) -> Bool {
+        guard let pending, channel & 0x7fff == pending.channel & 0x7fff else { return false }
+        log.error("Band model service refused: \(String(describing: pending.operation), privacy: .public)")
+        if pending.optional { self.pending = nil } else { fail("the band rejected a model request", at: time) }
         return true
     }
 
@@ -345,6 +362,7 @@ final class BandModelCapture {
     private func complete(at time: Double) {
         let verified = restoreErrors.isEmpty
         if !verified { problem = ([problem].compactMap { $0 } + restoreErrors).joined(separator: "; ") }
+        log.info("Band model finished: verified \(verified, privacy: .public), \(self.samples, privacy: .public) samples, \(self.problem ?? "no problem", privacy: .public)")
         let message = verified ? (mutated ? "normal band mode restored" : "model unchanged; recording stopped") : "restoration could not be verified"
         publish(.finished, message, verified: verified, at: time)
     }

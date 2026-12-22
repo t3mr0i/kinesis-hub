@@ -69,8 +69,12 @@ public final class BandSession {
         var stage: RawStage
         var id: UInt64
         let deadline: Double
+        /// When a configuration read without an answer is skipped.
+        let configDeadline: Double
     }
     private var rawRequest: RawRequest?
+    /// The band has no configuration to give: this connection doesn't ask again.
+    private var configSilent = false
     public private(set) var rawEMGFrames = 0
     public private(set) var rawEMGBytes = 0
     private enum SetupStage { case link, ceremony, identity, deviceInfo, input }
@@ -263,6 +267,7 @@ public final class BandSession {
             events.append(BandEvent(.batteryStatus(nil), at: time))
         }
         if let rawRequest, time >= rawRequest.deadline, !stopping {
+            log.error("EMG change unanswered at \(String(describing: rawRequest.stage), privacy: .public)")
             self.rawRequest = nil
             events.append(BandEvent(.rawEMGFailure("The band didn't confirm the EMG change. Turn readings off, then try again."), at: time))
         }
@@ -278,7 +283,8 @@ public final class BandSession {
         guard streamsEnabled else { return Data() }
         rawRequestID += 1
         rawRequest = RawRequest(enabled: enabled, stage: enabled ? .config : .update,
-                                id: rawRequestID, deadline: time + 8)
+                                id: rawRequestID, deadline: time + 8, configDeadline: configSilent ? time : time + 3)
+        if enabled, configSilent { return Data() }
         if enabled {
             let words: [UInt32] = configServiceOpened ? [] : [0x8100ce56, 0x02000314]
             configServiceOpened = true
@@ -286,6 +292,22 @@ public final class BandSession {
                 payload: BandWire.field(1, rawRequestID) + BandWire.field(5, Data())))
         }
         return try rawStreamUpdate(id: rawRequestID, enabled: false)
+    }
+
+    /// Goes on with the known layout when the band leaves the configuration read unanswered. The rest of the change still needs the band's answers.
+    public func flushReadings(at time: Double) throws -> (outgoing: Data, events: [BandEvent]) {
+        guard !stopping, let pending = rawRequest, pending.stage == .config,
+              time >= pending.configDeadline, time < pending.deadline else { return (Data(), []) }
+        if !configSilent { log.notice("EMG configuration unanswered; using the known layout") }
+        configSilent = true
+        return (try queryRawStream(), [BandEvent(.rawEMGConfiguration(.observed), at: time)])
+    }
+
+    private func queryRawStream() throws -> Data {
+        rawRequestID += 1
+        rawRequest?.stage = .query
+        rawRequest?.id = rawRequestID
+        return try streamRequest(id: rawRequestID, enabled: nil)
     }
 
     private func rawStreamUpdate(id: UInt64, enabled: Bool) throws -> Data {
@@ -665,6 +687,15 @@ public final class BandSession {
             channelTypes[frame.channel] = kind
         }
         guard let kind = channelTypes[frame.channel] else { return [] }
+        // Build 75 has no configuration service: it answers the read with this empty message.
+        if kind == 0x0300c003, frame.channel == configServiceChannel & 0x7fff, !stopping {
+            log.info("The band has no configuration service")
+            if modelCapture.rejected(channel: frame.channel, at: time) { return modelCapture.drainEvents() }
+            guard rawRequest?.stage == .config else { return [] }
+            configSilent = true
+            outgoing.append(try queryRawStream())
+            return [BandEvent(.rawEMGConfiguration(.observed), at: time)]
+        }
         if kind == 0x02000315, modelCapture.receive(channel: frame.channel, payload: frame.payload, at: time) {
             return modelCapture.drainEvents()
         }
@@ -725,6 +756,8 @@ public final class BandSession {
                 outgoing.append(result.outgoing)
                 return result.events
             }
+            log.error("The band refused channel \(frame.channel, privacy: .public)")
+            if modelCapture.rejected(channel: frame.channel, at: time) { return modelCapture.drainEvents() }
             if let rawRequest, frame.channel == 7 || (frame.channel == 5 && rawRequest.stage != .config) {
                 self.rawRequest = nil
                 return [BandEvent(.rawEMGFailure("The band rejected the EMG request."), at: time)]
@@ -783,10 +816,7 @@ public final class BandSession {
                         rawRequest = nil
                         return [BandEvent(.rawEMGFailure("The band didn't provide a readable EMG configuration."), at: time)]
                     }
-                    rawRequestID += 1
-                    rawRequest?.stage = .query
-                    rawRequest?.id = rawRequestID
-                    outgoing.append(try streamRequest(id: rawRequestID, enabled: nil))
+                    outgoing.append(try queryRawStream())
                     return [BandEvent(.rawEMGConfiguration(config), at: time)]
                 case .query:
                     rawRequestID += 1

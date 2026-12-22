@@ -20,6 +20,15 @@ public struct EMGConfiguration: Equatable, Sendable {
         encoding = try emg.requiredInteger(10)
     }
 
+    private init(observed sampleRate: UInt64, channels: UInt64, adcBits: UInt64, samplesPerBatch: UInt64, encoding: UInt64) {
+        self.sampleRate = sampleRate; self.channels = channels; self.adcBits = adcBits
+        self.samplesPerBatch = samplesPerBatch; self.encoding = encoding
+    }
+
+    /// The layout every band has reported so far. Build 75 no longer has the
+    /// configuration service; a batch of any other size is still refused.
+    public static let observed = Self(observed: 2048, channels: 8, adcBits: 16, samplesPerBatch: 16, encoding: 0)
+
     /// The observed layout supported by the PoC; voltage calibration is unknown.
     public var isSupported: Bool {
         sampleRate == 2048 && channels == 8 && adcBits == 16 && samplesPerBatch == 16 && encoding == 0

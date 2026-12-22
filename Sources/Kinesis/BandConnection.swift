@@ -357,6 +357,7 @@ final class NativeBandConnection: NSObject, BandConnection,
                 for event in result.events { emit(event) }
                 try flushOutput()
             } catch { fail(error); return }
+            do { try deliver(session.flushReadings(at: now)) } catch { fail(error); return }
             do { try deliver(session.flushFirmware(at: now)) } catch { fail(error); return }
             if stopAfterModelCapture, !session.modelCaptureActive {
                 stopAfterModelCapture = false

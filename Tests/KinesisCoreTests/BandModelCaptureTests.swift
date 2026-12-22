@@ -108,6 +108,34 @@ private func restored(_ capture: BandModelCapture, from start: Double, dropping 
     #expect(capture.status.phase == .preparing)
 }
 
+/// Build 75 has no configuration service. The configuration is only kept with a recording, so the
+/// model must still start, and the normal mode must still count as restored once it was read back.
+@Test(arguments: [true, false]) func aMissingConfigurationStopsNothing(refused: Bool) throws {
+    let capture = BandModelCapture()
+    var now = 0.0
+    func run() throws {
+        while let request = capture.next(at: now) {
+            if request.operation == .config {
+                if refused { #expect(capture.rejected(channel: 7, at: now + 0.01)); now += 0.02 }
+                else { now += 2.1 }
+            } else {
+                capture.receive(channel: request.channel & 0x7fff, payload: reply(request), at: now + 0.01)
+                now += 0.02
+            }
+            if capture.status.phase == .preparing { for index in 0..<5 { capture.receive(try sample(sequence: UInt64(index)), at: now) } }
+        }
+    }
+    try capture.start(at: 0)
+    try run()
+    #expect(capture.status.phase == .ready && capture.status.problem == nil)
+    capture.restore(at: now)
+    try run()
+    #expect(capture.status.phase == .finished && capture.status.restorationVerified)
+    try capture.recoverNormalMode(at: now)
+    try run()
+    #expect(capture.status.phase == .finished && capture.status.restorationVerified)
+}
+
 @Test func restorationWritesBackTheBandsOwnModel() throws {
     let capture = BandModelCapture()
     try prepare(capture, model: 3)
