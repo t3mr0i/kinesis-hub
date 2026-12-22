@@ -48,16 +48,37 @@ public struct BandModelCaptureStatus: Equatable, Sendable {
     public static let idle = Self(phase: .idle, message: "", problem: nil, restorationVerified: false)
 }
 
+/// One of the two settings the built-in model needs. Their numeric ids differ between firmwares
+/// (27/28 on the firmware kinesis was written against, 28/29 on newer bands), so they are found
+/// by name at runtime and nothing is ever written to a setting not identified by its name.
+enum BandModelSetting: Equatable {
+    /// `data-collection`, a boolean.
+    case collection
+    /// `data-collection-model`, an enum.
+    case model
+
+    var settingName: String {
+        switch self { case .collection: "data-collection"; case .model: "data-collection-model" }
+    }
+    /// The value's protobuf field in a write (7 boolean, 10 enum).
+    var writeField: Int { switch self { case .collection: 7; case .model: 10 } }
+    /// The value's protobuf field in a read (8, 11).
+    var readField: Int { switch self { case .collection: 8; case .model: 11 } }
+}
+
 /// Matched RPCs and independent readbacks for one temporary built-in-model recording.
 /// It owns no transport: BandSession sends these requests on its existing connection.
 final class BandModelCapture {
     enum Operation: Equatable {
         /// `snapshot` reads a setting's value before the recording changes it.
-        case streams(Bool), claim, info(Int), snapshot(Int), write(Int, UInt64), read(Int, UInt64), config
+        /// `count` reads how many settings the band has; `lookup` asks one setting its name.
+        case streams(Bool), count, lookup, snapshot(BandModelSetting), write(BandModelSetting, UInt64), read(BandModelSetting, UInt64), config
     }
     struct Request {
         let id: UInt64
         let operation: Operation
+        /// The band setting id the request targets (lookup candidate, or the resolved id).
+        let setting: UInt64
         let deadline: Double
         var channel: UInt16 {
             switch operation { case .streams: 0x8005; case .config: 0x8007; default: 0x8001 }
@@ -68,12 +89,12 @@ final class BandModelCapture {
             switch operation {
             case .streams: arm = 4; body = streams
             case .config: arm = 5; body = Data()
-            case .claim: arm = 14; body = BandWire.field(1, BandWire.field(1, 2))
-            case .info(let id): arm = 14; body = BandWire.field(2, BandWire.field(1, 2) + BandWire.field(2, UInt64(id)))
-            case .write(let id, let value):
+            case .count: arm = 14; body = BandWire.field(1, BandWire.field(1, 2))
+            case .lookup: arm = 14; body = BandWire.field(2, BandWire.field(1, 2) + BandWire.field(2, setting))
+            case .write(let s, let value):
                 arm = 14
-                body = BandWire.field(3, BandWire.field(1, UInt64(id)) + BandWire.field(2, 1) + BandWire.field(id == 27 ? 7 : 10, BandWire.field(1, value)))
-            case .read(let id, _), .snapshot(let id): arm = 14; body = BandWire.field(3, BandWire.field(1, UInt64(id)) + BandWire.field(2, 0))
+                body = BandWire.field(3, BandWire.field(1, setting) + BandWire.field(2, 1) + BandWire.field(s.writeField, BandWire.field(1, value)))
+            case .read, .snapshot: arm = 14; body = BandWire.field(3, BandWire.field(1, setting) + BandWire.field(2, 0))
             }
             return BandWire.field(1, id) + BandWire.field(arm, body)
         }
@@ -92,42 +113,56 @@ final class BandModelCapture {
     private var deadline = Double.infinity
     private var events: [BandEvent] = []
     private var checkingRecoverySchema = false
-    /// The band's own values before this recording: data collection (27) and its model (28).
-    private var original: [Int: UInt64] = [:]
+    /// Settings still to ask by name, and the ids found once named (nil until found).
+    private var candidates: [UInt64] = []
+    private var collectionID: UInt64?
+    private var modelID: UInt64?
+    /// The band's own values before this recording: data collection and its model.
+    private var originalCollection: UInt64?
+    private var originalModel: UInt64?
     /// One retry for a restore step whose answer went missing.
     private var retriedRestore = false
 
+    /// Ids tried first when enumerating the settings table: the two known layouts across firmwares,
+    /// so a current band is named in a couple of lookups before the full sweep.
+    private static let priorityCandidates: [UInt64] = [28, 29, 27, 26]
+
     /// What a restore writes back: the band's own values, unless they look like an unfinished
     /// recording (collection on, or the handwriting model), then the known normal ones.
-    private var normalCollection: UInt64 { original[27].flatMap { $0 == 0 ? $0 : nil } ?? 0 }
-    private var normalModel: UInt64 { original[28].flatMap { $0 == 5 ? nil : $0 } ?? 2 }
+    private var normalCollection: UInt64 { originalCollection.flatMap { $0 == 0 ? $0 : nil } ?? 0 }
+    private var normalModel: UInt64 { originalModel.flatMap { $0 == 5 ? nil : $0 } ?? 2 }
 
     func start(at time: Double) throws {
         guard !status.active else { throw BandProtocolError("A band model recording is already running") }
         problem = nil; restoreErrors = []; mutated = false; samples = 0; lastSample = time
-        pending = nil; original = [:]; retriedRestore = false
-        operations = [.streams(true), .claim, .info(27), .info(28), .snapshot(27), .snapshot(28), .write(27, 1), .write(28, 5),
-                      .read(27, 1), .read(28, 5), .config]
-        deadline = time + 40
+        pending = nil; originalCollection = nil; originalModel = nil; retriedRestore = false
+        collectionID = nil; modelID = nil; candidates = []; checkingRecoverySchema = false
+        operations = [.streams(true), .count, .lookup, .snapshot(.collection), .snapshot(.model),
+                      .write(.collection, 1), .write(.model, 5),
+                      .read(.collection, 1), .read(.model, 5), .config]
+        deadline = time + 60
         publish(.preparing, "checking the band model…", at: time)
     }
 
     func recoverNormalMode(at time: Double) throws {
         guard !status.active else { throw BandProtocolError("A band model operation is already running") }
-        problem = nil; restoreErrors = []; pending = nil; original = [:]; retriedRestore = false
+        problem = nil; restoreErrors = []; pending = nil; originalCollection = nil; originalModel = nil
+        retriedRestore = false; collectionID = nil; modelID = nil; candidates = []
         mutated = true
         checkingRecoverySchema = true
-        operations = [.claim, .info(27), .info(28), .write(28, 2), .write(27, 0),
-                      .read(28, 2), .read(27, 0), .config, .streams(false)]
-        deadline = time + 50
+        operations = [.count, .lookup, .write(.model, 2), .write(.collection, 0),
+                      .read(.model, 2), .read(.collection, 0), .config, .streams(false)]
+        deadline = time + 60
         publish(.restoring, "recovering the band’s normal mode…", at: time)
     }
 
     func restore(at time: Double) {
         guard status.active, status.phase != .restoring else { return }
         pending = nil
-        operations = (mutated ? [.write(28, normalModel), .write(27, normalCollection), .read(28, normalModel),
-                                 .read(27, normalCollection), .config] : []) + [.streams(false)]
+        let canWrite = mutated && collectionID != nil && modelID != nil
+        operations = (canWrite ? [.write(.model, normalModel), .write(.collection, normalCollection),
+                                  .read(.model, normalModel), .read(.collection, normalCollection), .config] : [])
+                     + [.streams(false)]
         deadline = time + 35
         publish(.restoring, "restoring the band’s normal mode…", at: time)
     }
@@ -138,19 +173,45 @@ final class BandModelCapture {
             // The whole operation ran out of time: never a retry, and never verified.
             fail("the band model operation timed out", at: time, retry: false)
             if status.phase == .restoring, time >= deadline {
-                operations = []; pending = nil; complete(at: time)
+                operations = []; pending = nil; complete(at: time); return nil
             }
         }
-        if let pending, time >= pending.deadline { fail("the band did not answer a model request", at: time) }
+        if let pending, time >= pending.deadline {
+            if pending.operation == .lookup {
+                // Some settings never answer a lookup: ask the next one.
+                self.pending = nil
+            } else {
+                fail("the band did not answer a model request", at: time)
+            }
+        }
         guard pending == nil, status.active else { return nil }
-        if !operations.isEmpty {
-            let operation = operations.removeFirst()
+        while let operation = operations.first {
+            if operation == .lookup {
+                if collectionID != nil, modelID != nil {
+                    operations.removeFirst(); checkingRecoverySchema = false; continue
+                }
+                guard !candidates.isEmpty else {
+                    fail("the band’s model controls weren’t found", at: time, retry: false)
+                    return nextAfterFailure(at: time)
+                }
+                let candidate = candidates.removeFirst()
+                return send(.lookup, setting: candidate, deadline: time + 1.5)
+            }
+            operations.removeFirst()
+            let settingID: UInt64
+            switch operation {
+            case .snapshot(let s), .write(let s, _), .read(let s, _):
+                guard let id = id(of: s) else {
+                    // Never write to a setting not identified by name.
+                    fail("the band’s model controls weren’t found", at: time, retry: false)
+                    return nextAfterFailure(at: time)
+                }
+                settingID = id
+            default: settingID = 0
+            }
             if case .streams(let wanted) = operation { streamTouched = true; streamWanted = wanted }
             if case .write = operation { mutated = true }
-            nextID += 1
-            let request = Request(id: nextID, operation: operation, deadline: time + 5)
-            pending = request
-            return request
+            return send(operation, setting: settingID, deadline: time + 5)
         }
         if status.phase == .restoring { complete(at: time) }
         else if status.phase == .preparing, samples >= 5, time - lastSample < 2 {
@@ -162,44 +223,71 @@ final class BandModelCapture {
         return nil
     }
 
+    /// After a failure that switched to restoring, the restore's first request.
+    private func nextAfterFailure(at time: Double) -> Request? {
+        if status.active, pending == nil, !operations.isEmpty { return next(at: time) }
+        if status.phase == .restoring, operations.isEmpty { complete(at: time) }
+        return nil
+    }
+
+    private func send(_ operation: Operation, setting: UInt64, deadline: Double) -> Request {
+        nextID += 1
+        let request = Request(id: nextID, operation: operation, setting: setting, deadline: deadline)
+        pending = request
+        return request
+    }
+
+    private func id(of setting: BandModelSetting) -> UInt64? {
+        switch setting { case .collection: collectionID; case .model: modelID }
+    }
+
     @discardableResult
     func receive(channel: UInt16, payload: Data, at time: Double) -> Bool {
         guard let pending, channel & 0x7fff == pending.channel & 0x7fff else { return false }
         do {
             let fields = try ProtoFields(payload)
             guard try fields.integer(1) == pending.id else { return false }
-            guard time < pending.deadline, try fields.integer(2) == 1 else {
-                throw BandProtocolError("the band rejected or timed out a model request")
+            let ok = ((try? fields.integer(2)) == 1) && time < pending.deadline
+            if !ok, pending.operation == .lookup {
+                // A setting that won't describe itself: skip it.
+                self.pending = nil
+                return true
             }
+            guard ok else { throw BandProtocolError("the band rejected or timed out a model request") }
             switch pending.operation {
             case .streams(let enabled):
                 let flags = try ProtoFields(fields.bytes(5))
                 guard try [4, 22, 23].allSatisfy({ try flags.integer($0) == (enabled ? 1 : 0) }) else {
                     throw BandProtocolError("the band did not confirm model streams")
                 }
-            case .claim:
-                let count = try ProtoFields(ProtoFields(fields.bytes(14)).bytes(1))
-                guard try count.integer(1) >= 28 else { throw BandProtocolError("model controls are unavailable on this band") }
-            case .info(let id):
+            case .count:
+                let count = try ProtoFields(ProtoFields(fields.bytes(14)).bytes(1)).integer(1)
+                guard count >= 2, count <= 512 else { throw BandProtocolError("model controls are unavailable on this band") }
+                var ordered = Self.priorityCandidates.filter { $0 >= 1 && $0 <= count }
+                for id in 1...count where !ordered.contains(id) { ordered.append(id) }
+                candidates = ordered
+            case .lookup:
                 let info = try ProtoFields(ProtoFields(fields.bytes(14)).bytes(2))
-                let name = id == 27 ? "data-collection" : "data-collection-model"
-                guard try info.integer(4) == UInt64(id), try info.bytes(3) == Data(name.utf8) else {
-                    throw BandProtocolError("the band’s model controls differ from the supported schema")
+                if try info.integer(4) == pending.setting {
+                    let name = (try? info.bytes(3)) ?? Data()
+                    if name == Data(BandModelSetting.collection.settingName.utf8) { collectionID = pending.setting }
+                    else if name == Data(BandModelSetting.model.settingName.utf8) { modelID = pending.setting }
+                    if collectionID != nil, modelID != nil { checkingRecoverySchema = false }
                 }
-                if id == 28 { checkingRecoverySchema = false }
-            case .write(let id, _), .read(let id, _), .snapshot(let id):
+            case .snapshot(let s), .write(let s, _), .read(let s, _):
                 let response = try ProtoFields(ProtoFields(fields.bytes(14)).bytes(3))
                 let writing: Bool
                 if case .write = pending.operation { writing = true } else { writing = false }
-                guard try response.integer(1) == UInt64(id), try response.integer(2) == (writing ? 1 : 0), try response.integer(3) == 0 else {
+                guard try response.integer(1) == pending.setting, try response.integer(2) == (writing ? 1 : 0), try response.integer(3) == 0 else {
                     throw BandProtocolError("the band refused a model setting")
                 }
                 if case .read(_, let expected) = pending.operation {
-                    let value = try ProtoFields(response.bytes(id == 27 ? 8 : 11))
-                    guard try value.integer(1) == expected else { throw BandProtocolError("model setting readback did not match") }
+                    let value = try ProtoFields(response.bytes(s.readField)).integer(1)
+                    guard value == expected else { throw BandProtocolError("model setting readback did not match") }
                 }
                 if case .snapshot = pending.operation {
-                    original[id] = try ProtoFields(response.bytes(id == 27 ? 8 : 11)).integer(1)
+                    let value = try ProtoFields(response.bytes(s.readField)).integer(1)
+                    switch s { case .collection: originalCollection = value; case .model: originalModel = value }
                 }
             case .config:
                 _ = try ProtoFields(fields.bytes(6))
@@ -223,7 +311,8 @@ final class BandModelCapture {
     private func fail(_ message: String, at time: Double, retry: Bool = true) {
         let failed = pending?.operation
         pending = nil
-        if retry, status.phase == .restoring, !checkingRecoverySchema, !retriedRestore, let failed, failed != .claim {
+        if retry, status.phase == .restoring, !checkingRecoverySchema, !retriedRestore,
+           let failed, failed != .count, failed != .lookup {
             // One dropped packet must not leave the band in the recording's mode.
             retriedRestore = true
             operations.insert(failed, at: 0)
