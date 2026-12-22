@@ -75,9 +75,9 @@ desktop and mission control actions use the standard control + arrow shortcuts. 
 
 **experiments** holds games that play with what the band measures. while one is open and kinesis is in front, gestures go to the game and not to the mac. in another app they do their usual job again.
 
-**air cello** is an instrument. hold thumb and index together to play, raise or lower your arm to change the note, press harder to make it louder and rougher, and turn your wrist outward to make it brighter. a tap with the middle finger turns a chord on and off, swipes left and right change the chord, and swipes up and down change the octave. notes always land on the chosen scale.
+**air cello** is an instrument. hold thumb and index together to play, raise or lower your arm to change the note, press harder to make it louder and rougher, and turn your wrist to change its colour: outward is brighter, inward darker. pressing and turning are measured from how your hand was when the note began. a tap with the middle finger turns a chord on and off, swipes left and right change the chord, and swipes up and down change the octave. notes always land on the chosen scale.
 
-**fit to you** on its page learns your arm in five short holds. do it again after putting the band back on, because the electrodes then sit somewhere else. without a band, hold the mouse button on the string and drag.
+**fit to you** on its page is optional: five short holds set your lowest and highest note and how hard you press. do it again after putting the band back on, because the electrodes then sit somewhere else. without a band, hold the mouse button on the string and drag.
 
 after a few pinches, **how to play** also shows how long a pinch takes to become sound: from the first muscle twitch to the band's message, plus the mac's sound output. the time over bluetooth can't be measured and comes on top.
 

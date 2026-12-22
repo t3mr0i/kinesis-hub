@@ -29,6 +29,7 @@ import SwiftUI
     private let defaults: UserDefaults
     private var envelope = MuscleEnvelope()
     private var timing = PinchTiming()
+    private var feel = HandFeel()
     private var lastMuscle = -Double.infinity
     private var clock: Timer?
     private var monitor: Any?
@@ -109,7 +110,7 @@ import SwiftUI
         restMuscles()
     }
 
-    func quiet() { objectWillChange.send(); performer.silence(); push() }
+    func quiet() { feel.noteEnded(); objectWillChange.send(); performer.silence(); push() }
 
     private func restMuscles() {
         // Without fresh muscle data the tone rests in the middle instead of freezing.
@@ -121,7 +122,7 @@ import SwiftUI
     private func tick() {
         if musclesLive, now - lastMuscle > 0.5 { restMuscles() }
         // A lost link never sends the release.
-        if !model.live, performer.sound.bowing, !pointing { performer.bow(false); push() }
+        if !model.live, performer.sound.bowing, !pointing { feel.noteEnded(); performer.bow(false); push() }
         guard calibrator != nil else { return }
         guard model.live else { calibrator = nil; return }
         calibrator?.tick(at: now)
@@ -140,8 +141,9 @@ import SwiftUI
         let levels = envelope.process(batch)
         timing.muscle(envelope.fast, at: time)
         calibrator?.receive(muscles: levels)
-        guard let fit, !pointing else { return }
-        performer.press(fit.pressure(levels))
+        let felt = feel.pressure(levels, at: time)
+        guard !pointing else { return }
+        performer.press(fit?.pressure(levels) ?? felt)
         push()
     }
 
@@ -152,14 +154,16 @@ import SwiftUI
             calibrator?.receive(pose: pose)
             guard !pointing else { return }
             performer.move(to: (fit ?? Self.guess).height(pose))
-            if let fit { performer.open(fit.openness(pose)) }
+            performer.open(feel.openness(pose))
             push()
         case .gesture(let message):
             guard calibrator == nil else { return }
             if performer.gesture(message, now: event.receivedAt) {
+                feel.noteBegan(at: event.receivedAt)
                 timing.pinch(at: event.receivedAt)
                 pinchDelay = timing.typical
             }
+            if !performer.sound.bowing { feel.noteEnded() }
             push()
             if tuning != performer.tuning { tuning = performer.tuning }
         default: break

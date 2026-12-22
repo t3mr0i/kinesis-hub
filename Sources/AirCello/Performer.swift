@@ -73,7 +73,6 @@ public struct Performer: Sendable {
     /// Returns true when this message starts a note.
     @discardableResult
     public mutating func gesture(_ message: BandGesture, now: Double) -> Bool {
-        guard !message.synthetic else { return false }
         if message.finger == "thumb" {
             if case .swipe(let direction)? = router.gesture(from: message, now: now) {
                 switch direction {
@@ -88,7 +87,9 @@ public struct Performer: Sendable {
         // One pinch can be reported twice, raw and derived. Only changes count.
         let ends = message.isRelease || ["tap", "doubletap"].contains(message.action)
             || ["singleTap", "doubleTap"].contains(message.derivedAction)
-        let starts = !ends && (message.action == "press" || ["buttonPress", "buttonHold"].contains(message.derivedAction))
+        // When the other finger takes over, the band makes up this one's release and marks it
+        // synthetic. It still ends the note. A made-up press starts none.
+        let starts = !ends && !message.synthetic && (message.action == "press" || ["buttonPress", "buttonHold"].contains(message.derivedAction))
         switch message.finger {
         case "index":
             // A late release still ends the note; a late press doesn't start one.

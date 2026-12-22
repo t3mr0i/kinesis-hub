@@ -55,7 +55,7 @@ public final class Synth: @unchecked Sendable {
             pressure += (sound.pressure - pressure) * controlEase
             openness += (sound.openness - openness) * controlEase
             volume += (sound.volume - volume) * volumeEase
-            let target = sound.bowing ? 0.22 + 0.78 * pow(pressure, 1.2) : 0
+            let target = sound.bowing ? 0.13 + 0.87 * pow(pressure, 1.1) : 0
             level += (target - level) * (sound.bowing ? attack : release)
             if sound.bowing { bowedFor += step }
 
@@ -70,8 +70,8 @@ public final class Synth: @unchecked Sendable {
                 let hiss = random()
                 noiseLow += (hiss - noiseLow) * 0.25
                 let bow = (hiss - noiseLow) * (0.018 + 0.05 * pressure)
-                let cutoff = min(9500, 320 * pow(2, openness * 3.6) + frequency * (0.8 + 1.6 * pressure) + 900 * pressure)
-                let bright = string.process(saw + bow, cutoff: cutoff, resonance: 0.75, rate: rate)
+                let cutoff = min(9500, 210 * pow(2, openness * 5.2) + frequency * (0.5 + pressure) + 700 * pressure)
+                let bright = string.process(saw + bow, cutoff: cutoff, resonance: 0.7 + 0.9 * openness, rate: rate)
                 var wood = 0.0
                 for index in body.indices { wood += body[index].process(bright) }
                 // Pressing harder drives the string into roughness.

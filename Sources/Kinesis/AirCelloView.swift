@@ -53,7 +53,7 @@ struct AirCelloView: View {
                 .popover(isPresented: $showsHelp, arrowEdge: .bottom) { AirCelloHelp(delay: game.pinchDelay.map { $0 + game.audio.delay }) }
             if model.live {
                 Button(game.fit == nil ? "fit to you" : "fit again") { game.startFitting() }
-                    .buttonStyle(KinesisButtonStyle(prominent: game.fit == nil)).disabled(!game.canFit)
+                    .buttonStyle(KinesisButtonStyle()).disabled(!game.canFit)
             }
         }
     }
@@ -63,8 +63,7 @@ struct AirCelloView: View {
         if !model.live { return "no band connected. hold the mouse button and drag." }
         if model.linkCongested { return "the radio link is crowded. notes may lag." }
         if !game.musclesLive { return model.rawEMGError == nil ? "waiting for your muscles" : "playing without muscle data" }
-        if game.fit == nil { return "fit it to your arm first. it takes half a minute." }
-        return "hold thumb and index together to play."
+        return "hold thumb and index together. then press harder, or turn your wrist."
     }
 
     // MARK: Middle
@@ -283,7 +282,7 @@ struct AirCelloHelp: View {
 
     private static let band = [
         ("hold thumb and index together", "play a note"), ("raise and lower your arm", "higher and lower"),
-        ("press harder", "louder and rougher"), ("turn your wrist outward", "brighter"),
+        ("press harder", "louder and rougher"), ("turn your wrist while playing", "out is brighter, in is darker"),
         ("tap the middle finger", "chord on and off"), ("swipe left and right", "change the chord"),
         ("swipe up and down", "change the octave"),
     ]
