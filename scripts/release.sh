@@ -3,9 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 swift test -Xswiftc -warnings-as-errors
-# A release is never a dev build.
+# A release is never a dev build, and ships a universal binary.
 unset KINESIS_DEV
-./scripts/build.sh
+KINESIS_UNIVERSAL=1 ./scripts/build.sh
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Packaging/Info.plist)
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     printf 'invalid release version: %s\n' "$version" >&2

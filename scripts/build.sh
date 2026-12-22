@@ -7,7 +7,12 @@ if pgrep -f "^$PWD/dist/Kinesis.app/Contents/MacOS/Kinesis$" >/dev/null; then
     exit 1
 fi
 
-build_args=(-c release --arch arm64 --arch x86_64 -Xswiftc -warnings-as-errors)
+build_args=(-c release -Xswiftc -warnings-as-errors)
+# Build for the host architecture by default. x86_64 is deprecated on recent macOS
+# deployment targets, so a universal build is opt-in (KINESIS_UNIVERSAL=1) for releases.
+archs=(arm64)
+if [ "${KINESIS_UNIVERSAL:-}" = 1 ]; then archs=(arm64 x86_64); fi
+for arch in "${archs[@]}"; do build_args+=(--arch "$arch"); done
 # --dev (or KINESIS_DEV=1) makes a dev build: the same app with experiments and
 # developer tools compiled in, such as the practice lab. Releases leave them out.
 if [ "${1:-}" = --dev ]; then KINESIS_DEV=1; fi
@@ -57,7 +62,7 @@ if [ -z "$signing_identity" ]; then
 fi
 codesign --force --options runtime --sign "$signing_identity" "$staged_app"
 codesign --verify --deep --strict "$staged_app"
-lipo "$staged_app/Contents/MacOS/Kinesis" -verify_arch arm64 x86_64
+lipo "$staged_app/Contents/MacOS/Kinesis" -verify_arch "${archs[@]}"
 plutil -lint "$staged_app/Contents/Info.plist"
 
 if [ -e "$app_path" ]; then mv "$app_path" "$stage_dir/previous.app"; fi
