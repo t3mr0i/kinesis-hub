@@ -28,6 +28,15 @@ struct GesturesPage: View {
         return [Choice(nil, "as everywhere · " + model.label(of: model.action(for: gesture), for: gesture))] + own
     }
 
+    private var fitDetail: String {
+        guard let fit = model.gestureFit else {
+            return "kinesis learns how your gestures come through."
+        }
+        let day = fit.date.formatted(date: .abbreviated, time: .omitted)
+        let changes = fit.adjustments == 0 ? "nothing to correct" : fit.adjustments == 1 ? "1 correction" : "\(fit.adjustments) corrections"
+        return "calibrated \(day) for your \(model.bandHand.rawValue) wrist. \(changes)."
+    }
+
     private var profile: AppProfile? { model.profile(for: app) }
 
     /// A pinch's release does nothing of its own while the pinch is holding a shortcut.
@@ -80,6 +89,18 @@ struct GesturesPage: View {
             }
             Text(model.live ? "perform a gesture and its row lights up." : "connect your band to try them as you edit.")
                 .font(KinesisType.micro).foregroundStyle(KinesisStyle.secondary).padding(.top, -10).reveal(4)
+            if app == nil {
+                OpenRow(title: "fit to you", detail: fitDetail) {
+                    HStack(spacing: 14) {
+                        if model.gestureFit != nil {
+                            Button("reset") { model.resetGestureFit() }
+                                .buttonStyle(.plain).font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
+                        }
+                        Button(model.gestureFit == nil ? "calibrate" : "calibrate again") { model.beginGestureCalibration() }
+                            .buttonStyle(KinesisButtonStyle()).disabled(!model.live)
+                    }
+                }.reveal(4)
+            }
             Text(family == "swipe" ? "desktop actions use the Mac’s Control + arrow shortcuts. window and tab actions stay in the current app." : family == "tap" ? "single taps start with no action." : "a pinch’s release fires when you let go. hold a shortcut to keep keys down for as long as you pinch, like a push-to-talk key. for pinch + turn, volume follows your audio output, including AirPods; brightness controls your Mac’s display, and external displays may not respond.")
                 .font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary).lineSpacing(4).reveal(5)
         }

@@ -151,6 +151,33 @@ private struct AllowedControls: MacControls {
     edges.append(("gestures-safari", AnyView(MainView(model: try withApps(), page: .gestures, scrolls: false, gestures: ("swipe", "com.apple.Safari")))))
     edges.append(("gestures-safari-pinch", AnyView(MainView(model: try withApps(), page: .gestures, scrolls: false, gestures: ("pinch", "com.apple.Safari")))))
     edges.append(("overview-in-safari", AnyView(MainView(model: inSafari, scrolls: false))))
+    /// A round in which up arrives as left, a middle tap is mostly missed, and an index tap follows swipes to the right.
+    func calibrating(until stop: GestureCalibration.Phase, tries: Int = 0) throws -> BandModel {
+        let result = try model(paired: true, live: true)
+        var round = GestureCalibration(turnFinger: "index")
+        var now = 100.0
+        if stop != .ready { round.start(at: now) }
+        var done = 0
+        while round.phase == .moves, stop != .moves || done < tries {
+            let move = round.moves[round.moveIndex], place = round.moveTrials.count
+            if move == .swipe(.up) { round.hear(.swipe(.left), at: now) }
+            else if move == .swipe(.left) { round.hear(.swipe(.down), at: now) }
+            else if move == .swipe(.down) { round.hear(.swipe(.up), at: now) }
+            else { round.hear(move == .tap(.middleTap) && place > 0 ? .tap(.middleHold) : move, at: now) }
+            if move == .swipe(.right) { round.hear(.tap(.indexTap), at: now + 0.2) }
+            now += 10
+            round.tick(at: now)
+            done += 1
+        }
+        if stop == .result { for _ in 0..<2 { round.turn(by: 44); round.turnEnded() } }
+        result.showCalibration(round)
+        return result
+    }
+    edges.append(("calibrate-ready", AnyView(MainView(model: try calibrating(until: .ready), scrolls: false))))
+    edges.append(("calibrate-swipe", AnyView(MainView(model: try calibrating(until: .moves, tries: 6), scrolls: false))))
+    edges.append(("calibrate-mismatch", AnyView(MainView(model: try calibrating(until: .moves, tries: 2), scrolls: false))))
+    edges.append(("calibrate-turn", AnyView(MainView(model: try calibrating(until: .turn), scrolls: false))))
+    edges.append(("calibrate-result", AnyView(MainView(model: try calibrating(until: .result), scrolls: false))))
     edges.append(("write-ready", AnyView(MainView(model: try readings(active: false), page: .write, scrolls: false))))
     let windows: [(String, AnyView)] = [
         ("overview-live", AnyView(MainView(model: try model(paired: true, live: true), scrolls: false))),
@@ -183,7 +210,7 @@ private struct AllowedControls: MacControls {
         let size = name.hasPrefix("edge") ? smallest : CGSize(width: 980, height: 730)
         for (mode, appearance, scheme) in [("light", NSAppearance.Name.aqua, ColorScheme.light), ("dark", .darkAqua, .dark)] {
             var png: Data?
-            let standIn = try hand(dark: scheme == .dark, teaching: name.hasPrefix("setup"), pinching: name.hasSuffix("turning"))
+            let standIn = try hand(dark: scheme == .dark, teaching: name.hasPrefix("setup") || name.hasPrefix("calibrate"), pinching: name.hasSuffix("turning"))
             NSAppearance(named: appearance)?.performAsCurrentDrawingAppearance {
                 let renderer = ImageRenderer(content: window.frame(width: size.width, height: size.height).environment(\.colorScheme, scheme)
                     .environment(\.handStandIn, standIn).environment(\.motionless, true))

@@ -61,6 +61,10 @@ the dial arms once you have held the pinch for about a fifth of a second, so the
 
 under **gestures**, **add app** gives one app its own assignments. they apply while that app is in front. anything you leave at **as everywhere** keeps doing what it does in the rest of the mac. browsers start with swipes for tabs and a scrolling dial, keynote and powerpoint with swipes for slides, and music apps with swipes for tracks. change any of it, or remove the app to go back.
 
+### fit to you
+
+under **gestures**, **calibrate** asks for each swipe and tap four times and then for two comfortable wrist turns. nothing reaches the mac meanwhile. the band recognizes gestures by itself and can't be retrained from here, so kinesis corrects what it reports: a gesture that nearly always arrives as another one is put right, a stray gesture that keeps following another is ignored for 0.6 seconds, and the dial is set so one comfortable turn covers its range. a correction is only made when it can't break a gesture that works. the result shows how dependable each gesture is, and the weak ones can be tried again. it is kept per band and wrist. **reset** removes it; the dial's sensitivity stays and can be changed under **pinch**.
+
 desktop and mission control actions use the standard control + arrow shortcuts. those need to be enabled in macos keyboard settings, and desktop switching needs another desktop. dismiss sends escape; outside mission control it can dismiss the current view. window and tab shortcuts act within the current app.
 
 ## under the hood

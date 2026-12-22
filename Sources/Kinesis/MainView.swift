@@ -40,6 +40,8 @@ struct MainView: View {
         Group {
             if model.showingSetup {
                 SetupView(model: model)
+            } else if model.gestureCalibration != nil {
+                GestureCalibrationView(model: model)
             } else {
                 HStack(spacing: 0) {
                     BandPane(model: model, openBandPage: { open(.band) })
@@ -66,6 +68,7 @@ struct MainView: View {
         .tint(KinesisStyle.ink)
         .preferredColorScheme(appearance.colorScheme)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: model.showingSetup)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: model.gestureCalibration == nil)
         // At the root, so a pair run can ask for the sign-in from setup or from any page.
         .sheet(isPresented: Binding(get: { model.enrollmentStage == .login },
                                     set: { if !$0 { model.cancelEnrollment() } })) {
