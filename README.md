@@ -48,6 +48,10 @@ Alles lässt sich unter **gestures** ändern. Mit **add app** bekommt eine App e
 
 **cursor** bewegt den Mauszeiger mit dem Arm, **write** schreibt Text mit dem Finger auf einer Fläche. Beides ist experimentell. Schreiben braucht ein Band, auf dem Metas Handschriftmodell liegt, und erkennt nur Englisch.
 
+## Experimente
+
+Unter **experiments** liegen Spiele, die mit den Messwerten des Bands arbeiten. Solange eines offen ist, gehen die Gesten ans Spiel und nicht an den Mac. Das erste ist **air cello**: Arm heben für höhere Töne, Zeigefinger an den Daumen zum Spielen, fester drücken für lauter, Handgelenk drehen für heller. Ohne Band spielst du es mit der Maus. Ein neues Spiel braucht einen Eintrag in `Experiment` ([ExperimentsPage.swift](Sources/Kinesis/ExperimentsPage.swift)) und eine eigene Ansicht.
+
 ## Was woher kommt
 
 | Teil | Quelle |

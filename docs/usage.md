@@ -69,6 +69,16 @@ under **gestures**, **calibrate** asks for each swipe and tap four times and the
 
 desktop and mission control actions use the standard control + arrow shortcuts. those need to be enabled in macos keyboard settings, and desktop switching needs another desktop. dismiss sends escape; outside mission control it can dismiss the current view. window and tab shortcuts act within the current app.
 
+## experiments
+
+**experiments** holds games that play with what the band measures. while one is open and kinesis is in front, gestures go to the game and not to the mac. in another app they do their usual job again.
+
+**air cello** is an instrument. hold thumb and index together to play, raise or lower your arm to change the note, press harder to make it louder and rougher, and turn your wrist outward to make it brighter. a tap with the middle finger turns a chord on and off, swipes left and right change the chord, and swipes up and down change the octave. notes always land on the chosen scale.
+
+**fit to you** on its page learns your arm in five short holds. do it again after putting the band back on, because the electrodes then sit somewhere else. without a band, hold the mouse button on the string and drag.
+
+after a few pinches, **how to play** also shows how long a pinch takes to become sound: from the first muscle twitch to the band's message, plus the mac's sound output. the time over bluetooth can't be measured and comes on top.
+
 ## under the hood
 
 swiftui window and menu bar, corebluetooth for the band connection, and swift decoding of the gesture + motion stream from the poc. developer mode adds raw sEMG readings and local JSONL recording. stale input and duplicate gesture messages are filtered before controls run; reconnects don't replay old gestures.

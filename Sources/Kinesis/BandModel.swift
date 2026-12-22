@@ -171,7 +171,7 @@ final class BandModel: ObservableObject {
             airPointer.steadiness = cursorSteadiness
         }
     }
-    var canUseAirCursor: Bool { live && controlsEnabled && handConfirmed && pendingHand == nil && !modelControlsUnavailable }
+    var canUseAirCursor: Bool { live && controlsEnabled && handConfirmed && pendingHand == nil && !modelControlsUnavailable && experiment == nil }
     /// How far the forearm turns to cross the screen: measured by calibration, or the standard reach.
     @Published private(set) var pointerReach = PointerReach.standard(for: .right) {
         didSet { pointerHome.reset() }
@@ -344,6 +344,30 @@ final class BandModel: ObservableObject {
             self.error = "normal band mode could not be verified. reconnect to retry."
         }
     }
+    /// A game on the experiments page that is being played. It gets every gesture and
+    /// arm sample instead of the Mac, so playing never switches desktops or tabs.
+    private(set) var experiment: ((BandEvent) -> Void)?
+
+    func beginExperiment(_ receive: @escaping (BandEvent) -> Void) {
+        setAirCursorEnabled(false)
+        releaseHeldShortcut()
+        resetDial()
+        dialEngaged = false
+        experiment = receive
+        updateMotionStreams()
+    }
+
+    func endExperiment() {
+        guard experiment != nil else { return }
+        experiment = nil
+        // A pinch held across the change belongs to neither side.
+        router.reset()
+        resetDial()
+        dialEngaged = false
+        pinchedFinger = nil
+        updateMotionStreams()
+    }
+
     let motion = MotionReadings()
     var rawEMGFrames: Int { readings.frames }
     var rawEMGBytes: Int { readings.bytes }
@@ -458,7 +482,7 @@ final class BandModel: ObservableObject {
         return charging == false ? .onBattery : .unknown
     }
     var canScan: Bool { !quitting && !sleeping && (!busy || wantsConnection) }
-    var canChangeHand: Bool { live && handConfirmed && pendingHand == nil && !modelControlsUnavailable }
+    var canChangeHand: Bool { live && handConfirmed && pendingHand == nil && !modelControlsUnavailable && experiment == nil }
     var handSettingStatus: String {
         if let handSettingError { return handSettingError }
         if pendingHand != nil { return "switching hands…" }
@@ -1449,6 +1473,7 @@ final class BandModel: ObservableObject {
                 // Forget this finger's pinch too: a dropped release would otherwise swallow the next press.
                 cursorPressedFingers.remove(message.finger)
                 if pinchedFinger == message.finger { pinchedFinger = nil }
+                if message.isRelease { experiment?(event) }
                 connectionLog.notice("Dropped a \(message.finger, privacy: .public) \(message.action, privacy: .public) that arrived \(self.linkDelay, privacy: .public)s late")
                 return
             }
@@ -1478,6 +1503,7 @@ final class BandModel: ObservableObject {
                     pinchedFinger = nil
                 }
             }
+            if let experiment { experiment(event); return }
             guard let heard = router.gesture(from: message, now: now) else { return }
             if gestureCalibration != nil {
                 gestureCalibration?.hear(heard, at: now)
@@ -1532,7 +1558,7 @@ final class BandModel: ObservableObject {
             }
             dispatch(action, for: gesture)
         case .dialState(let engaged):
-            guard !airCursorEnabled, pointerCalibration == nil else { return }
+            guard experiment == nil, !airCursorEnabled, pointerCalibration == nil else { return }
             guard live, pendingHand == nil, abs(now - event.receivedAt) <= 0.35, !linkIsLate(at: now) else { resetDial(); return }
             if engaged {
                 // Either finger's pinch can arm the band's dial. Only a finger set to
@@ -1552,7 +1578,7 @@ final class BandModel: ObservableObject {
                 dialGate.arm(at: event.receivedAt)
             }
         case .dialTurn(let rotation):
-            guard !airCursorEnabled, pointerCalibration == nil else { return }
+            guard experiment == nil, !airCursorEnabled, pointerCalibration == nil else { return }
             guard live, handConfirmed, dialEngaged, abs(now - event.receivedAt) <= 0.35, rotation.isFinite else { return }
             guard !linkIsLate(at: now) else { resetDial(); dialEngaged = false; return }
             // The same intended turn produced the opposite gyro sign on the left wrist.
@@ -1576,6 +1602,7 @@ final class BandModel: ObservableObject {
             // A late sample is where the arm was, not where it is. Skipping it pauses
             // the pointer, and the gap re-anchors it when fresh data returns.
             guard delay <= Self.lateInput else { return }
+            experiment?(event)
             recentAims.append((event.receivedAt, aim))
             recentAims.removeAll { event.receivedAt - $0.time > 0.6 }
             // The band's own clock says when it sampled: two samples share each radio batch.
@@ -1839,7 +1866,7 @@ final class BandModel: ObservableObject {
     /// calibration, and the readings page use it. The gyro stays on for the dial.
     var wantedMotionStreams: MotionStreams {
         MotionStreams(gyro: true, orientation: airCursorEnabled || pointerCalibration != nil || readingsVisible
-                          || cursorPageVisible || MotionLog.shared.isOn)
+                          || cursorPageVisible || experiment != nil || MotionLog.shared.isOn)
     }
 
     private func updateMotionStreams() {

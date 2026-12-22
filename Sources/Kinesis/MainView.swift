@@ -3,7 +3,7 @@ import SwiftUI
 import KinesisCore
 
 enum AppPage: String, CaseIterable, Identifiable {
-    case overview, gestures, cursor, write, band, readings
+    case overview, gestures, cursor, write, experiments, band, readings
     var id: String { rawValue }
 
     /// Pages only developer mode shows.
@@ -29,10 +29,15 @@ struct MainView: View {
     /// Where the gestures page opens, for the render gallery.
     private let gestures: (family: String, app: String?)
 
-    init(model: BandModel, page: AppPage = .overview, scrolls: Bool = true, gestures: (family: String, app: String?) = ("swipe", nil)) {
+    /// An air cello to open right away, for the render gallery.
+    private let cello: AirCelloGame?
+
+    init(model: BandModel, page: AppPage = .overview, scrolls: Bool = true, gestures: (family: String, app: String?) = ("swipe", nil),
+         cello: AirCelloGame? = nil) {
         self.model = model
         self.scrolls = scrolls
         self.gestures = gestures
+        self.cello = cello
         _page = State(initialValue: page)
     }
 
@@ -90,6 +95,7 @@ struct MainView: View {
                 case .readings: ReadingsPage(model: model)
                 case .cursor: CursorPage(model: model)
                 case .write: WritePage(model: model)
+                case .experiments: ExperimentsPage(model: model, cello: cello)
                 }
             // The old page leaves at once. The new one arrives part by part, from the top.
             }.id(page).transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.1))))

@@ -289,14 +289,15 @@ struct TextTabs<Value: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 26) {
+        // Seven tabs still fit the smallest window.
+        HStack(spacing: options.count > 6 ? 17 : 26) {
             ForEach(options) { option in
                 let chosen = option.value == selection
                 Button {
                     withAnimation(reduceMotion ? nil : KinesisMotion.select) { selection = option.value }
                 } label: {
                     Text(option.title).font(.system(size: 15, weight: .medium))
-                        .tracking(-0.2)
+                        .tracking(-0.2).fixedSize()
                         .foregroundStyle(chosen || hovered == option.value ? KinesisStyle.ink : KinesisStyle.secondary)
                         .opacity(chosen || hovered != option.value ? 1 : 0.8)
                         .padding(.vertical, 9)
