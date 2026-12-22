@@ -61,6 +61,18 @@ struct ProtoFields {
         return bytes
     }
     func contains(_ field: Int) -> Bool { values[field] != nil }
+
+    /// The smallest-numbered length-delimited field not in `excluded`. A setting's value sits in a
+    /// oneof whose field number depends on the value's type, and differs between firmwares, so the
+    /// value field is found rather than assumed.
+    func valueField(excluding excluded: Set<Int>) -> (field: Int, data: Data)? {
+        for field in values.keys.filter({ !excluded.contains($0) }).sorted() {
+            if let fieldValues = values[field], fieldValues.count == 1, case .bytes(let data) = fieldValues[0] {
+                return (field, data)
+            }
+        }
+        return nil
+    }
 }
 
 enum BandWire {

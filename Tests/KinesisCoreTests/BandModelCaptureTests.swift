@@ -218,8 +218,10 @@ private func restored(_ capture: BandModelCapture, from start: Double, dropping 
         capture.receive(channel: request.channel, payload: reply(request), at: now + 0.01)
         now += 0.02
     }
-    // count, then two name lookups (28 -> collection, 29 -> model), then the writes/reads.
-    #expect(seen == [.count, .lookup, .lookup, .write(.model, 2), .write(.collection, 0),
+    // count, two name lookups (28 -> collection, 29 -> model), snapshots to learn the value
+    // fields, then the writes/reads.
+    #expect(seen == [.count, .lookup, .lookup, .snapshot(.model), .snapshot(.collection),
+                     .write(.model, 2), .write(.collection, 0),
                      .read(.model, 2), .read(.collection, 0), .config, .streams(false)])
     #expect(capture.status.restorationVerified && !capture.status.active)
     #expect(!capture.streamWanted)

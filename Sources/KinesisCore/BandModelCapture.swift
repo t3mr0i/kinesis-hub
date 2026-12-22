@@ -60,9 +60,9 @@ enum BandModelSetting: Equatable {
     var settingName: String {
         switch self { case .collection: "data-collection"; case .model: "data-collection-model" }
     }
-    /// The value's protobuf field in a write (7 boolean, 10 enum).
+    /// Fallback value fields, used only until the band's own response reveals the real ones (they
+    /// differ between firmwares). Write (7 boolean, 10 enum) and read (8, 11).
     var writeField: Int { switch self { case .collection: 7; case .model: 10 } }
-    /// The value's protobuf field in a read (8, 11).
     var readField: Int { switch self { case .collection: 8; case .model: 11 } }
 }
 
@@ -79,6 +79,8 @@ final class BandModelCapture {
         let operation: Operation
         /// The band setting id the request targets (lookup candidate, or the resolved id).
         let setting: UInt64
+        /// The value's write field, once the band's response has revealed it (nil → fallback).
+        let writeValueField: Int?
         let deadline: Double
         var channel: UInt16 {
             switch operation { case .streams: 0x8005; case .config: 0x8007; default: 0x8001 }
@@ -93,7 +95,7 @@ final class BandModelCapture {
             case .lookup: arm = 14; body = BandWire.field(2, BandWire.field(1, 2) + BandWire.field(2, setting))
             case .write(let s, let value):
                 arm = 14
-                body = BandWire.field(3, BandWire.field(1, setting) + BandWire.field(2, 1) + BandWire.field(s.writeField, BandWire.field(1, value)))
+                body = BandWire.field(3, BandWire.field(1, setting) + BandWire.field(2, 1) + BandWire.field(writeValueField ?? s.writeField, BandWire.field(1, value)))
             case .read, .snapshot: arm = 14; body = BandWire.field(3, BandWire.field(1, setting) + BandWire.field(2, 0))
             }
             return BandWire.field(1, id) + BandWire.field(arm, body)
@@ -120,6 +122,8 @@ final class BandModelCapture {
     /// The band's own values before this recording: data collection and its model.
     private var originalCollection: UInt64?
     private var originalModel: UInt64?
+    /// Each setting's read value field as revealed by the band (its write field is one lower).
+    private var valueFields: [BandModelSetting: Int] = [:]
     /// One retry for a restore step whose answer went missing.
     private var retriedRestore = false
 
@@ -136,7 +140,7 @@ final class BandModelCapture {
         guard !status.active else { throw BandProtocolError("A band model recording is already running") }
         problem = nil; restoreErrors = []; mutated = false; samples = 0; lastSample = time
         pending = nil; originalCollection = nil; originalModel = nil; retriedRestore = false
-        collectionID = nil; modelID = nil; candidates = []; checkingRecoverySchema = false
+        collectionID = nil; modelID = nil; candidates = []; checkingRecoverySchema = false; valueFields = [:]
         operations = [.streams(true), .count, .lookup, .snapshot(.collection), .snapshot(.model),
                       .write(.collection, 1), .write(.model, 5),
                       .read(.collection, 1), .read(.model, 5), .config]
@@ -147,10 +151,12 @@ final class BandModelCapture {
     func recoverNormalMode(at time: Double) throws {
         guard !status.active else { throw BandProtocolError("A band model operation is already running") }
         problem = nil; restoreErrors = []; pending = nil; originalCollection = nil; originalModel = nil
-        retriedRestore = false; collectionID = nil; modelID = nil; candidates = []
+        retriedRestore = false; collectionID = nil; modelID = nil; candidates = []; valueFields = [:]
         mutated = true
         checkingRecoverySchema = true
-        operations = [.count, .lookup, .write(.model, 2), .write(.collection, 0),
+        // Snapshots first, so each setting's value field is known before anything is written.
+        operations = [.count, .lookup, .snapshot(.model), .snapshot(.collection),
+                      .write(.model, 2), .write(.collection, 0),
                       .read(.model, 2), .read(.collection, 0), .config, .streams(false)]
         deadline = time + 60
         publish(.restoring, "recovering the band’s normal mode…", at: time)
@@ -232,7 +238,10 @@ final class BandModelCapture {
 
     private func send(_ operation: Operation, setting: UInt64, deadline: Double) -> Request {
         nextID += 1
-        let request = Request(id: nextID, operation: operation, setting: setting, deadline: deadline)
+        // A write puts the value in the field one below the read field the band revealed.
+        var writeValueField: Int?
+        if case .write(let s, _) = operation { writeValueField = valueFields[s].map { $0 - 1 } ?? s.writeField }
+        let request = Request(id: nextID, operation: operation, setting: setting, writeValueField: writeValueField, deadline: deadline)
         pending = request
         return request
     }
@@ -281,13 +290,20 @@ final class BandModelCapture {
                 guard try response.integer(1) == pending.setting, try response.integer(2) == (writing ? 1 : 0), try response.integer(3) == 0 else {
                     throw BandProtocolError("the band refused a model setting")
                 }
-                if case .read(_, let expected) = pending.operation {
-                    let value = try ProtoFields(response.bytes(s.readField)).integer(1)
-                    guard value == expected else { throw BandProtocolError("model setting readback did not match") }
-                }
-                if case .snapshot = pending.operation {
-                    let value = try ProtoFields(response.bytes(s.readField)).integer(1)
-                    switch s { case .collection: originalCollection = value; case .model: originalModel = value }
+                if !writing {
+                    // The value sits in a type-dependent field (id/status/code are fields 1/2/3).
+                    guard let found = response.valueField(excluding: [1, 2, 3]) else {
+                        throw BandProtocolError("the band's model setting had no value")
+                    }
+                    valueFields[s] = found.field
+                    let value = try ProtoFields(found.data).integer(1)
+                    modelDebugLog("value setting=\(pending.setting) readField=\(found.field) value=\(value)")
+                    if case .read(_, let expected) = pending.operation {
+                        guard value == expected else { throw BandProtocolError("model setting readback did not match") }
+                    }
+                    if case .snapshot = pending.operation {
+                        switch s { case .collection: originalCollection = value; case .model: originalModel = value }
+                    }
                 }
             case .config:
                 _ = try ProtoFields(fields.bytes(6))
