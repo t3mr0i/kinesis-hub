@@ -25,6 +25,11 @@ import KinesisCore
         ("8-swipe-down", .swipeDown, [1, 1, 0]),
         ("6-pinch-roll", HandPose.pinchIndex.with(roll: 45), [1, 1, 0]),
     ]
+    // The guided recording's moves, from its own angle: where each starts and where it ends.
+    for move in StudyMove.allCases {
+        let light: SIMD3<Float> = GestureStudyView.highlight(move).tips
+        for (index, key) in GestureStudyView.act(move).enumerated() { poses.append(("study-\(move.rawValue)-\(index)", key.pose, light)) }
+    }
     // Candidate poses come from a file while they are being solved: name to pose vector.
     if let file = ProcessInfo.processInfo.environment["KINESIS_POSE_FILE"] {
         let candidates = try JSONDecoder().decode([String: [Float]].self, from: Data(contentsOf: URL(fileURLWithPath: file)))
@@ -35,6 +40,7 @@ import KinesisCore
         for (name, pose, light) in poses {
             rig.snap(to: pose)
             coordinator.setIllumination(light)
+            coordinator.lightRing(name.contains("study-ring"))
             let image = renderer.snapshot(atTime: 0, with: CGSize(width: 520, height: 520), antialiasingMode: .multisampling4X)
             let tiff = try #require(image.tiffRepresentation)
             let png = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))

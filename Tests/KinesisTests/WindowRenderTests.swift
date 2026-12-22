@@ -216,6 +216,29 @@ private struct UpdateState {
     edges.append(("calibrate-mismatch", AnyView(MainView(model: try calibrating(until: .moves, tries: 2), scrolls: false))))
     edges.append(("calibrate-turn", AnyView(MainView(model: try calibrating(until: .turn), scrolls: false))))
     edges.append(("calibrate-result", AnyView(MainView(model: try calibrating(until: .result), scrolls: false))))
+    func studying(until cue: Int?, acting: Bool = false, result: StudyResult? = nil) throws -> BandModel {
+        let band = try model(paired: true, live: true)
+        var random = SystemRandomNumberGenerator()
+        var study = GestureStudy(blocks: 8, using: &random)
+        if let cue {
+            var now = 100.0
+            study.start(at: now)
+            while study.phase != .finished, study.index < cue || study.move != .middleOut { now += 0.1; study.tick(at: now) }
+        }
+        let run = GestureStudyRun(model: band, study: study, root: FileManager.default.temporaryDirectory.appendingPathComponent("none"))
+        run.show(acting: acting, result: result)
+        band.showStudy(run)
+        return band
+    }
+    func score(_ right: Int, _ of: Int, _ choices: Int) -> StudyResult.Score { .init(right: right, of: of, choices: choices) }
+    let heard = ["index": score(15, 16, 1), "middle": score(9, 16, 1), "ring": score(3, 16, 1)]
+    edges.append(("study-ready", AnyView(MainView(model: try studying(until: nil), scrolls: false))))
+    edges.append(("study-get-ready", AnyView(MainView(model: try studying(until: 20), scrolls: false))))
+    edges.append(("study-now", AnyView(MainView(model: try studying(until: 20, acting: true), scrolls: false))))
+    edges.append(("study-result", AnyView(MainView(model: try studying(until: 72, result: StudyResult(finger: score(34, 47, 3), hand: score(21, 23, 3),
+        all: score(47, 70, 9), fingerFromEarlier: score(20, 47, 3), handFromEarlier: score(19, 23, 3), bandHeard: ["index": score(15, 16, 1), "middle": score(9, 16, 1), "ring": score(3, 15, 1)], moves: [:], lost: 2)), scrolls: false))))
+    edges.append(("study-first-result", AnyView(MainView(model: try studying(until: 72, result: StudyResult(finger: score(18, 48, 3), hand: score(20, 24, 3),
+        all: score(25, 72, 9), fingerFromEarlier: nil, handFromEarlier: nil, bandHeard: heard, moves: [:], lost: 0)), scrolls: false))))
     edges.append(("write-ready", AnyView(MainView(model: try readings(active: false), page: .write, scrolls: false))))
     let windows: [(String, AnyView)] = [
         ("overview-live", AnyView(MainView(model: try model(paired: true, live: true), scrolls: false))),
@@ -231,13 +254,14 @@ private struct UpdateState {
         ("setup-3-ready", AnyView(setup(try model(paired: true, live: true, trusted: false), step: 3))),
     ]
     // SceneKit does not draw inside ImageRenderer, so the hand is drawn on its own and handed in.
-    func hand(dark: Bool, teaching: Bool, pinching: Bool) throws -> NSImage {
+    func hand(dark: Bool, teaching: Bool, pinching: Bool, pose: HandPose? = nil) throws -> NSImage {
         let coordinator = HandSceneView.Coordinator(viewpoint: teaching ? .teaching : .overview)
         coordinator.setBackground(dark: dark)
         if pinching {
             coordinator.rig?.snap(to: .pinchIndex)
             coordinator.setIllumination(SIMD3(1, 1, 0))
         }
+        if let pose { coordinator.rig?.snap(to: pose); coordinator.setIllumination(SIMD3(1, 0, 1)) }
         let device = try #require(MTLCreateSystemDefaultDevice())
         let renderer = SCNRenderer(device: device, options: nil)
         renderer.scene = coordinator.scene
@@ -250,12 +274,15 @@ private struct UpdateState {
         band.firmware.show(state.stage, offer: state.offer, items: state.items, secondsLeft: state.secondsLeft)
         return ("update-\(state.name)", AnyView(FirmwareView(model: band, firmware: band.firmware, scrolls: false, understood: state.name != "ready")))
     }
-    for (name, window) in windows + edges + updates {
+    // KINESIS_RENDER_ONLY=study draws just the windows whose names start that way.
+    let only = ProcessInfo.processInfo.environment["KINESIS_RENDER_ONLY"] ?? ""
+    for (name, window) in windows + edges + updates where name.hasPrefix(only) {
         let size = name.hasPrefix("update") ? CGSize(width: 520, height: 520) : name.hasPrefix("edge") ? smallest : CGSize(width: 980, height: 730)
         for (mode, appearance, scheme) in [("light", NSAppearance.Name.aqua, ColorScheme.light), ("dark", .darkAqua, .dark)] {
             var png: Data?
             let standIn = name.hasPrefix("update") ? nil
-                : try hand(dark: scheme == .dark, teaching: name.hasPrefix("setup") || name.hasPrefix("calibrate"), pinching: name.hasSuffix("turning"))
+                : try hand(dark: scheme == .dark, teaching: name.hasPrefix("setup") || name.hasPrefix("calibrate") || name.hasPrefix("study"), pinching: name.hasSuffix("turning"),
+                           pose: name.hasPrefix("study") ? HandPose.middleTip.with(roll: GestureStudyView.view) : nil)
             NSAppearance(named: appearance)?.performAsCurrentDrawingAppearance {
                 let renderer = ImageRenderer(content: window.frame(width: size.width, height: size.height).environment(\.colorScheme, scheme)
                     .environment(\.handStandIn, standIn).environment(\.motionless, true))

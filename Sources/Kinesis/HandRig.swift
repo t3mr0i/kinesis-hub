@@ -51,6 +51,27 @@ struct HandPose: Equatable {
         }
     }
 
+    /// The thumb's pad on the middle and on the ring finger, near the tip and near the palm,
+    /// solved against the rig like the swipes. The fingers in front of it stay out of the way.
+    static let middleTip = HandPose(index: [8, 14, 8], middle: [50, 48, 24], ring: [26, 32, 16], pinky: [30, 34, 18],
+                                    thumbBase: [-39.3, 13.4, -2.9], thumbMiddle: 27.7, thumbEnd: 9.1)
+    static let middleBase = HandPose(index: [8, 14, 8], middle: [50, 48, 24], ring: [26, 32, 16], pinky: [30, 34, 18],
+                                     thumbBase: [-45.1, -2.5, 0.6], thumbMiddle: 30.5, thumbEnd: 10.5)
+    static let ringTip = HandPose(index: [8, 14, 8], middle: [12, 18, 10], ring: [54, 52, 26], pinky: [30, 34, 18],
+                                  thumbBase: [-47.9, 12.9, -1.5], thumbMiddle: 39.2, thumbEnd: 17.4)
+    static let ringBase = HandPose(index: [8, 14, 8], middle: [12, 18, 10], ring: [54, 52, 26], pinky: [30, 34, 18],
+                                   thumbBase: [-50.9, 2.4, 2.3], thumbMiddle: 40.7, thumbEnd: 18.6)
+    static let fist = swipe(index: [66, 86, 44], [-24.2, -4.2, -3.8], 24, 30)
+    /// Stretched past flat, the way a hand opens as far as it goes.
+    static let open = HandPose(index: [-14, -4, -3], middle: [-14, -4, -3], ring: [-13, -4, -3], pinky: [-14, -4, -3],
+                               thumbBase: [15.9, -40.0, -25.0], thumbMiddle: -8, thumbEnd: -11.5)
+
+    /// One step of a move acted out: where the hand heads, and for how many milliseconds.
+    struct Key: Equatable {
+        let pose: HandPose
+        let hold: Int
+    }
+
     /// Left and right start from the far end of the finger. Up and down start from rest.
     static func swipeStart(_ direction: SwipeDirection) -> HandPose {
         switch direction {
@@ -144,6 +165,8 @@ struct HandMesh: Decodable {
             let point = tips[name]!
             return SIMD3(point[0], point[1], point[2])
         }
+        // The mesh lists no ring fingertip of its own, but its skeleton has one.
+        let ring = joints.first { $0.name == "ring-finger-tip" }.map { SIMD3($0.rest[12], $0.rest[13], $0.rest[14]) } ?? SIMD3(repeating: .infinity)
         var colors: [Float] = []
         var coordinates: [CGPoint] = []
         for offset in stride(from: 0, to: positions.count, by: 3) {
@@ -154,7 +177,8 @@ struct HandMesh: Decodable {
                 let t = min(1, max(0, (distance - 0.08) / 0.62))
                 colors.append(1 - t * t * (3 - 2 * t))
             }
-            colors.append(1)
+            let distance = simd_distance(vertex, ring), t = min(1, max(0, (distance - 0.08) / 0.62))
+            colors.append(1 - t * t * (3 - 2 * t))
             coordinates.append(CGPoint(x: 0, y: Double(max(0, vertex.y) / 3.4143)))
         }
         return SCNGeometry(sources: [Self.source(positions, semantic: .vertex), Self.source(normals, semantic: .normal),

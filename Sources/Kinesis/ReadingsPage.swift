@@ -23,6 +23,10 @@ struct ReadingsPage: View {
                 Toggle("Live EMG", isOn: $model.rawEMGEnabled).toggleStyle(KinesisToggleStyle())
                     .disabled(!model.live || model.rawEMGChanging)
             }.reveal(1)
+            OpenRow(title: "new gestures", detail: "record swipes on other fingers, a fist, and an open hand, and see whether your muscles tell them apart.") {
+                Button("open…") { model.beginGestureStudy() }.buttonStyle(KinesisButtonStyle())
+                    .disabled(!model.live || model.modelControlsUnavailable || model.rawRecordingURL != nil)
+            }.reveal(1)
             if let error = model.rawEMGError { ErrorNote(text: error) }
             EMGTraceView(readings: model.readings, active: model.rawEMGActive && model.live).reveal(2)
             HStack(spacing: 24) {

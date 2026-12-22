@@ -4,13 +4,13 @@ import simd
 import KinesisCore
 
 enum HandHighlight: Sendable {
-    case none, index, middle
+    case none, index, middle, ring
 
     var tips: SIMD3<Float> {
         switch self {
         case .none: .zero
         case .index: SIMD3(1, 1, 0)
-        case .middle: SIMD3(1, 0, 1)
+        case .middle, .ring: SIMD3(1, 0, 1)
         }
     }
 }
@@ -45,6 +45,10 @@ struct HandSceneView: NSViewRepresentable {
     var highlight = HandHighlight.none
     /// The gesture to act out when `revision` changes.
     var gesture: RecognizedGesture?
+    /// A move acted out instead of a gesture, for moves the band has no name for.
+    var act: [HandPose.Key]?
+    /// How the hand waits before and after `act`.
+    var rest = HandPose.relaxed
     var revision = 0
     /// True while a pinch is held. The hand pinches for exactly as long as you do.
     var sustained = false
@@ -69,6 +73,7 @@ struct HandSceneView: NSViewRepresentable {
         view.preferredFramesPerSecond = 60
         view.rendersContinuously = false
         view.setAccessibilityElement(false)
+        if rest != .relaxed { context.coordinator.rig?.snap(to: rest) }
         if !demonstrates { context.coordinator.adopt(highlight, revision: revision) }
         return view
     }
@@ -77,7 +82,7 @@ struct HandSceneView: NSViewRepresentable {
         context.coordinator.setBackground(dark: colorScheme == .dark)
         context.coordinator.setHand(hand)
         context.coordinator.setAim(aim, hand: hand, animated: !reduceMotion)
-        context.coordinator.show(highlight, gesture: gesture, revision: revision, sustained: sustained,
+        context.coordinator.show(highlight, gesture: gesture, act: act, rest: rest, revision: revision, sustained: sustained,
                                  roll: Float(roll), animated: !reduceMotion)
     }
 
@@ -113,14 +118,15 @@ struct HandSceneView: NSViewRepresentable {
                 material.isDoubleSided = true
                 material.shaderModifiers = [.geometry: """
                     #pragma varyings
-                    float3 tipInfluence;
+                    float4 tipInfluence;
                     #pragma body
-                    out.tipInfluence = _geometry.color.rgb;
+                    out.tipInfluence = _geometry.color;
                     """, .surface: """
                     #pragma arguments
                     float thumbLight;
                     float indexLight;
                     float middleLight;
+                    float ringInstead;
                     float darkAppearance;
                     float3 glowColor;
                     #pragma transparent
@@ -129,7 +135,7 @@ struct HandSceneView: NSViewRepresentable {
                     float fade = smoothstep(0.02, 0.4, alongHand);
                     float rim = pow(1.0 - abs(dot(normalize(_surface.normal), normalize(_surface.view))), 2.0);
                     float shade = 0.5 + 0.5 * max(0.0, dot(normalize(_surface.normal), normalize(float3(-0.4, 0.6, 1.0))));
-                    float glow = max(in.tipInfluence.x * thumbLight, max(in.tipInfluence.y * indexLight, in.tipInfluence.z * middleLight));
+                    float glow = max(in.tipInfluence.x * thumbLight, max(in.tipInfluence.y * indexLight, mix(in.tipInfluence.z, in.tipInfluence.w, ringInstead) * middleLight));
                     // A white hand on the light field: nearly flat, with just enough cool shadow
                     // and edge to read. On the dark field it is
                     // porcelain in low light, a few steps above the ground, never a white cutout.
@@ -149,6 +155,7 @@ struct HandSceneView: NSViewRepresentable {
                     _output.color = float4(_surface.diffuse.rgb * pow(_surface.diffuse.a, 2.2), _surface.diffuse.a);
                     """]
                 setIllumination(.zero)
+                lightRing(false)
                 let rig = HandRig(mesh: mesh, material: material)
                 self.rig = rig
                 let posed = SCNNode()
@@ -244,7 +251,7 @@ struct HandSceneView: NSViewRepresentable {
             self.revision = revision
         }
 
-        func show(_ next: HandHighlight, gesture: RecognizedGesture? = nil, revision: Int, sustained: Bool,
+        func show(_ next: HandHighlight, gesture: RecognizedGesture? = nil, act: [HandPose.Key]? = nil, rest: HandPose = .relaxed, revision: Int, sustained: Bool,
                   roll: Float = 0, animated: Bool) {
             let fired = revision != self.revision
             let held = sustained != self.sustained
@@ -255,9 +262,11 @@ struct HandSceneView: NSViewRepresentable {
             if self.sustained && !sustained { releasedAt = now }
             animation?.cancel()
             highlight = next
+            if next != .none { lightRing(next == .ring) }
             self.revision = revision
             self.sustained = sustained
-            if animated { move(gesture: fired ? gesture : nil, highlight: next, sustained: sustained, held: held, at: now) }
+            if animated, fired, let act { perform(act, rest: rest) }
+            else if animated { move(gesture: fired ? gesture : nil, highlight: next, sustained: sustained, held: held, at: now) }
             animation = Task { [weak self] in
                 guard let self else { return }
                 if next == .none || releasing {
@@ -274,6 +283,18 @@ struct HandSceneView: NSViewRepresentable {
 
         private func pinch(for highlight: HandHighlight) -> HandPose {
             highlight == .middle ? .pinchMiddle : .pinchIndex
+        }
+
+        private func perform(_ act: [HandPose.Key], rest: HandPose) {
+            motion?.cancel()
+            motion = Task { [weak self] in
+                for key in act {
+                    self?.rig?.move(to: key.pose)
+                    try? await Task.sleep(for: .milliseconds(key.hold))
+                    guard !Task.isCancelled else { return }
+                }
+                self?.rig?.move(to: rest)
+            }
         }
 
         /// A held pinch is mirrored as it happens. A tap that was just mirrored is
@@ -328,6 +349,9 @@ struct HandSceneView: NSViewRepresentable {
                 try? await Task.sleep(for: .milliseconds(16))
             }
         }
+
+        /// The third light sits on the middle finger, or on the ring finger instead.
+        func lightRing(_ ring: Bool) { material.setValue(Float(ring ? 1 : 0), forKey: "ringInstead") }
 
         func setIllumination(_ value: SIMD3<Float>) {
             illumination = value

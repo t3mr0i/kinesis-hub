@@ -40,6 +40,8 @@ choose your hand during setup or under **band**. kinesis reads the band's curren
 
 turn on **developer mode** at the bottom of **band** to unlock **readings**. it shows raw sEMG readings across eight channels and lets you record the stream. readings can be toggled on an existing connection. after a disconnection, turn them on again to resume. the battery readout also shows charging status when the band reports it.
 
+**new gestures** on the same page is a guided recording of moves the band has no name for: thumb swipes along the index, middle, and ring finger, a fist, a hand stretched wide open, and nothing at all. it takes about four minutes, and your Mac doesn’t react meanwhile. at the end it shows how often your muscles alone gave the move away, each time judged by a model that never saw that part of the round, and how many of the swipes the band noticed by itself. take the band off, put it on again, and run another round: that one is also judged by what the earlier rounds taught, which is the test that counts. the signals stay in `~/Library/Application Support/Kinesis/Lab` and never leave your Mac. it doesn’t add gestures to your controls yet.
+
 the column on the left keeps a running count of recognized swipes and taps, saved on this mac across launches. duplicate packets and individual dial ticks aren't added to the count.
 
 ## controls
