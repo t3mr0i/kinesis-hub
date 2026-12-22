@@ -79,6 +79,8 @@ desktop and mission control actions use the standard control + arrow shortcuts. 
 
 **fit to you** on its page is optional: five short holds set your lowest and highest note and how hard you press. do it again after putting the band back on, because the electrodes then sit somewhere else. without a band, hold the mouse button on the string and drag.
 
+when the radio link can't keep up, the game stops reading your muscles after about two seconds so notes stay on time. pressing harder then does nothing. open the game again after two minutes to try once more.
+
 after a few pinches, **how to play** also shows how long a pinch takes to become sound: from the first muscle twitch to the band's message, plus the mac's sound output. the time over bluetooth can't be measured and comes on top.
 
 ## under the hood

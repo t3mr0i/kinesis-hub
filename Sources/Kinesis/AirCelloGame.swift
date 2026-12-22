@@ -31,6 +31,14 @@ import SwiftUI
     private var timing = PinchTiming()
     private var feel = HandFeel()
     private var lastMuscle = -Double.infinity
+    /// The link could not carry the muscle signals too. Notes on time matter more than loudness,
+    /// so they stay off for a while, also across switching apps.
+    @Published private(set) var musclesPaused = false
+    private var crowdedSince: Double?
+    /// Seconds a crowded link gets to clear by itself, as it often does right after the start.
+    private static let patience = 1.0
+    private var pausedAt = -Double.infinity
+    static let pause = 120.0
     private var clock: Timer?
     private var monitor: Any?
     private var observers: [NSObjectProtocol] = []
@@ -97,8 +105,10 @@ import SwiftUI
     func takeBand() {
         envelope = MuscleEnvelope()
         model.rawEMGListeners[Self.holder] = { [weak self] batch, time in self?.muscles(batch, at: time) }
-        model.holdRawEMG(Self.holder, true)
+        crowdedSince = nil
+        musclesPaused = now - pausedAt < Self.pause
         model.beginExperiment { [weak self] in self?.receive($0) }
+        if !musclesPaused { model.holdRawEMG(Self.holder, true) }
     }
 
     func letBandGo() {
@@ -123,6 +133,7 @@ import SwiftUI
         if musclesLive, now - lastMuscle > 0.5 { restMuscles() }
         // A lost link never sends the release.
         if !model.live, performer.sound.bowing, !pointing { feel.noteEnded(); performer.bow(false); push() }
+        relieveLink()
         guard calibrator != nil else { return }
         guard model.live else { calibrator = nil; return }
         calibrator?.tick(at: now)
@@ -131,6 +142,20 @@ import SwiftUI
             defaults.set(try? JSONEncoder().encode(result), forKey: fitKey)
             calibrator = nil
         }
+    }
+
+    /// Late data drops pinches and freezes the arm, so a link that stays crowded loses the muscles.
+    private func relieveLink() {
+        guard model.linkCongested, model.rawEMGHolders.contains(Self.holder) else { crowdedSince = nil; return }
+        let since = crowdedSince ?? now
+        crowdedSince = since
+        guard now - since >= Self.patience else { return }
+        crowdedSince = nil
+        musclesPaused = true
+        pausedAt = now
+        calibrator = nil
+        model.holdRawEMG(Self.holder, false)
+        restMuscles()
     }
 
     // MARK: Band

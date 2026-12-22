@@ -1878,7 +1878,8 @@ final class BandModel: ObservableObject {
     var wantedMotionStreams: MotionStreams {
         // A study needs the whole link for the muscle signals. Motion stays until they flow,
         // so the band is never silent long enough to look lost.
-        gestureStudy != nil && rawEMGActive ? .none : MotionStreams(gyro: true, orientation: airCursorEnabled || pointerCalibration != nil || readingsVisible
+        // A game turns the dial off, so it leaves the gyro's share of the link to the muscle signals.
+        gestureStudy != nil && rawEMGActive ? .none : MotionStreams(gyro: experiment == nil || !gyroListeners.isEmpty || MotionLog.shared.isOn, orientation: airCursorEnabled || pointerCalibration != nil || readingsVisible
                           || cursorPageVisible || experiment != nil || MotionLog.shared.isOn)
     }
 

@@ -62,6 +62,7 @@ struct AirCelloView: View {
         if game.calibrator != nil { return "five short holds, and it knows your arm." }
         if !model.live { return "no band connected. hold the mouse button and drag." }
         if model.linkCongested { return "the radio link is crowded. notes may lag." }
+        if game.musclesPaused { return "weak radio, so pressing harder does nothing. reopen in two minutes." }
         if !game.musclesLive { return model.rawEMGError == nil ? "waiting for your muscles" : "playing without muscle data" }
         return "hold thumb and index together. then press harder, or turn your wrist."
     }
