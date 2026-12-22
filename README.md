@@ -1,6 +1,8 @@
 # Kinesis Hub
 
-Den Mac mit dem Meta Neural Band steuern. Basis ist [callbacked/kinesis](https://github.com/callbacked/kinesis) mit seiner Oberfläche. Dazu kommen Anpassungen aus anderen Forks und eigene Gesten pro App.
+Den Mac mit dem Meta Neural Band steuern. Basis ist [callbacked/kinesis](https://github.com/callbacked/kinesis) mit seiner Oberfläche. Dazu kommen Anpassungen aus anderen Forks und eigene Gesten pro App. Alle Projekte, auf denen das hier aufbaut, stehen unter [Was woher kommt](#was-woher-kommt).
+
+Ein privates Bastelprojekt, nicht von Meta und nicht mit Meta verbunden.
 
 ## Starten
 
@@ -53,14 +55,22 @@ Alles lässt sich unter **gestures** ändern. Mit **add app** bekommt eine App e
 | Teil | Quelle |
 | --- | --- |
 | App, Oberfläche, Protokoll, Kopplung, Cursor, Schreiben | [callbacked/kinesis](https://github.com/callbacked/kinesis) |
-| Neuere Band-Firmware (PSM 129, Verschlüsselung 26) | [PR 13](https://github.com/callbacked/kinesis/pull/13) von hariDasu, nach [band-core](https://gitlab.com/896kb/band-core) |
-| Wiederverbinden nach der Kopplung | [PR 15](https://github.com/callbacked/kinesis/pull/15) von dardevelin |
+| Vorarbeit zum Protokoll, Vorlage für die Hand | [callbacked/neural-band-poc](https://github.com/callbacked/neural-band-poc) |
+| Neuere Band-Firmware (PSM 129, Verschlüsselung 26) | [PR 13](https://github.com/callbacked/kinesis/pull/13) von [hariDasu](https://github.com/hariDasu/kinesis), nach [band-core](https://gitlab.com/896kb/band-core) |
+| Wiederverbinden nach der Kopplung | [PR 15](https://github.com/callbacked/kinesis/pull/15) von [dardevelin](https://github.com/dardevelin/kinesis) |
 | Eigene Tastenkürzel, Halten, Drehen pro Finger | [darushimo/kinesis](https://github.com/darushimo/kinesis) |
 | Schreiben auf neuerer Firmware, Build für Xcode 27 | [matthewnau/kinesis](https://github.com/matthewnau/kinesis) |
 | Firmware-Update des Bands | [air-gestures-android](https://github.com/896kb/air-gestures-android) und [band-core](https://gitlab.com/896kb/band-core) von 896kb (MIT) |
 | Idee der Profile pro App | [Shlok-Bhakta/bandit](https://github.com/Shlok-Bhakta/bandit) |
 
-Neues aus dem Original holen: `git fetch upstream && git merge upstream/main`.
+Verwandte Projekte, aus denen hier kein Code steckt: [896kb/air-gestures](https://github.com/896kb/air-gestures) steuert Linux mit dem Band, [jlcjak/neurband](https://github.com/jlcjak/neurband) ist ein offenes Armband zum Selberbauen.
+
+Neues aus dem Original holen:
+
+```sh
+git remote add upstream https://github.com/callbacked/kinesis.git
+git fetch upstream && git merge upstream/main
+```
 
 Der Protokollteil liegt getrennt in `Sources/KinesisCore` und benutzt keine Mac-Oberfläche. Er ist der Teil, den eine iPhone-App später übernehmen kann.
 
@@ -68,4 +78,4 @@ Weitere Notizen: [Bedienung](docs/usage.md), [Protokoll](docs/protocol.md), [Anm
 
 ## Lizenz
 
-[MIT](LICENSE), wie das Original. Hinweise zu übernommenen Teilen: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE), wie das Original. Hinweise zu übernommenen Teilen: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Das Handmodell steht unter [MIT von Amazon](Sources/Kinesis/Resources/Hand-LICENSE.txt). Das Produktbild des Bands gehört Meta und fällt [nicht unter die MIT-Lizenz](Sources/Kinesis/Resources/Band-image-source.txt).
