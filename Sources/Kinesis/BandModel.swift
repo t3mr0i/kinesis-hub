@@ -179,6 +179,11 @@ final class BandModel: ObservableObject {
     @Published private(set) var pointerCalibrated = false
     /// Non-nil while the guided gesture round runs. Gestures go to it, and nothing reaches the Mac.
     @Published private(set) var gestureCalibration: GestureCalibration?
+    /// The guided recording of new gestures, while it is open.
+    @Published private(set) var gestureStudy: GestureStudyRun? {
+        didSet { if (gestureStudy == nil) != (oldValue == nil) { updateMotionStreams() } }
+    }
+    private var resumeAfterStudy = false
     /// What the last round learned about this wearer, for this band and wrist.
     @Published private(set) var gestureFit: GestureFit? {
         didSet { gestureFilter = GestureFilter(fit: gestureFit) }
@@ -257,7 +262,9 @@ final class BandModel: ObservableObject {
             }
         }
     }
-    @Published private(set) var rawEMGActive = false
+    @Published private(set) var rawEMGActive = false {
+        didSet { if rawEMGActive != oldValue, gestureStudy != nil { updateMotionStreams() } }
+    }
     @Published private(set) var rawEMGChanging = false
     @Published private(set) var rawEMGError: String?
     let readings = EMGReadings()
@@ -878,7 +885,7 @@ final class BandModel: ObservableObject {
     func toggleControls() {
         if controlsEnabled { pause(); return }
         guard !modelControlsUnavailable else { return }
-        guard !showingSetup, gestureCalibration == nil, pendingHand == nil else { return }
+        guard !showingSetup, gestureCalibration == nil, gestureStudy == nil, pendingHand == nil else { return }
         accessibilityAllowed = controls.trusted
         guard accessibilityAllowed else {
             requestAccessibility()
@@ -1479,6 +1486,10 @@ final class BandModel: ObservableObject {
                 }
             }
             guard let heard = router.gesture(from: message, now: now) else { return }
+            if let gestureStudy {
+                gestureStudy.hear(heard, timestampUs: message.timestampUs)
+                return
+            }
             if gestureCalibration != nil {
                 gestureCalibration?.hear(heard, at: now)
                 return
@@ -1838,7 +1849,9 @@ final class BandModel: ObservableObject {
     /// Orientation is half of the link's load, and only the air cursor, its
     /// calibration, and the readings page use it. The gyro stays on for the dial.
     var wantedMotionStreams: MotionStreams {
-        MotionStreams(gyro: true, orientation: airCursorEnabled || pointerCalibration != nil || readingsVisible
+        // A study needs the whole link for the muscle signals. Motion stays until they flow,
+        // so the band is never silent long enough to look lost.
+        gestureStudy != nil && rawEMGActive ? .none : MotionStreams(gyro: true, orientation: airCursorEnabled || pointerCalibration != nil || readingsVisible
                           || cursorPageVisible || MotionLog.shared.isOn)
     }
 
@@ -1876,7 +1889,7 @@ final class BandModel: ObservableObject {
 
     /// Opens the guided round. Controls pause for it and come back afterwards.
     func beginGestureCalibration() {
-        guard live, gestureCalibration == nil, !showingSetup, pendingHand == nil, !modelCaptureStatus.active else { return }
+        guard live, gestureCalibration == nil, gestureStudy == nil, !showingSetup, pendingHand == nil, !modelCaptureStatus.active else { return }
         resumeAfterCalibration = controlsEnabled
         pause()
         router.reset()
@@ -1915,6 +1928,42 @@ final class BandModel: ObservableObject {
         resumeAfterCalibration = false
         if resume { toggleControls() }
         lastAction = kept ? "Gestures calibrated" : "Calibration cancelled"
+    }
+
+    /// Opens the guided recording of new gestures. Controls pause for it and come back afterwards.
+    func beginGestureStudy(in folder: URL = GestureStudyRun.labFolder, blocks: Int = GestureStudy.blocks) {
+        guard live, gestureCalibration == nil, gestureStudy == nil, !showingSetup, pendingHand == nil,
+              !modelControlsUnavailable, !firmware.holdsLink, rawRecordingURL == nil else { return }
+        resumeAfterStudy = controlsEnabled
+        setAirCursorEnabled(false)
+        pause()
+        router.reset()
+        let run = GestureStudyRun(model: self, study: GestureStudy(blocks: blocks), root: folder, clock: clock)
+        gestureStudy = run
+        run.open()
+        lastAction = "Recording new gestures"
+    }
+
+    /// The next round, with the muscle signals still flowing.
+    func repeatGestureStudy() {
+        guard let done = gestureStudy, done.result != nil else { return }
+        let run = GestureStudyRun(model: self, study: GestureStudy(blocks: done.study.order.count / StudyMove.allCases.count), root: done.root, clock: clock)
+        gestureStudy = run
+        run.open()
+    }
+
+    /// Shows a study as it stands, for the render gallery.
+    func showStudy(_ run: GestureStudyRun) { gestureStudy = run }
+
+    func endGestureStudy() {
+        guard let run = gestureStudy else { return }
+        gestureStudy = nil
+        run.close()
+        router.reset()
+        let resume = resumeAfterStudy
+        resumeAfterStudy = false
+        if resume { toggleControls() }
+        lastAction = run.result == nil ? "Recording cancelled" : "New gestures recorded"
     }
 
     private var turningFinger: String? { ["index", "middle"].first { pinchMode(for: $0) == .pinchAndTurn } }
