@@ -42,13 +42,13 @@ the band supplies recognized swipes and taps, while kinesis derives the dial fro
 
 ## firmware update
 
-ported from [band-core](https://gitlab.com/896kb/band-core) at `c94a5d4` and air-gestures-android at `2bc05c3` (896kb, mit). here it has only run against a simulated band (`SimulatedUpdateBand.swift`), behind the real encrypted link, on both the older and the newer firmware's connection.
+ported from [band-core](https://gitlab.com/896kb/band-core) at `c94a5d4` and air-gestures-android at `2bc05c3` (896kb, mit). the tests run it against a simulated band (`SimulatedUpdateBand.swift`), behind the real encrypted link, on both the older and the newer firmware's connection. on 2026-12-22 it updated one real band from `770435744` (psm 255) to build 75, `1107599527` (psm 129), in 13.5 minutes. the band kept its pairing, and motion and gestures worked right after.
 
 - `FirmwareUpdate.swift` is one run of an update as a state machine: status, the package's key if the band lacks it, then start, transfer, and verify for the firmware and for its gesture models, and last commit. the requests share configuration channel `0x8006` and its request ids: `RpcRequest` field 7 for update steps, field 9 for the bulk transfer.
 - `FirmwarePackage.swift` reads meta's zip and checks each item's size and sha-256 against the manifest. the items stay encrypted; only the band can open them, and it checks meta's signature itself.
 - `MetaFirmwareClient.swift` asks meta for the offer and for the key, which meta wraps for this one band. the app checks the download against the sha-256 in the offer.
 
-chunks are 950 bytes with at most 8 in flight. a chunk without an answer after 5 seconds is sent again, up to 4 times. gyro and orientation pause meanwhile. any failure before commit sends an abort, so the band drops what it received. the band only installs what arrived in the same connection, so an interrupted update starts over.
+chunks are 950 bytes with at most 8 in flight. a chunk counts as lost, and is sent again, when the band answered a later one and 5 seconds have passed. silence means a busy band: after 15 seconds without any answer the oldest chunk goes out again, and the update ends when four of those stay unanswered. the first try on the real band ended because every unanswered chunk was repeated after 5 seconds, while the band took 3 seconds for each at the start of the models. the second try got through with that same rule, so the patient one has only run in simulation. gyro and orientation pause meanwhile. any failure before commit sends an abort, so the band drops what it received. the band only installs what arrived in the same connection, so an interrupted update starts over.
 
 after commit nothing can be stopped. a missing answer to commit is not treated as a failure, because the band may be restarting already. only the version it reports when it connects again counts.
 

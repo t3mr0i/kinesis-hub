@@ -43,6 +43,9 @@ struct SimulatedUpdateBand {
     private var transfer: (id: UInt64, size: Int, md5: Data) = (0, 0, Data())
     private var memory = Data()
     private var dropped = false
+    /// Chunks that arrived although the band had them already.
+    private(set) var repeats = 0
+    private var offsets: Set<Int> = []
 
     init(newerFirmware: Bool = false) throws {
         self.newerFirmware = newerFirmware
@@ -88,6 +91,22 @@ struct SimulatedUpdateBand {
             step += 1
             largestWindow = max(largestWindow, waiting.count)
             for reply in try answer(waiting.removeFirst()) { waiting += try hear(reply, at: time) }
+        }
+    }
+
+    /// A busy band: it takes one message every `pace` seconds, while the app's clock runs on.
+    mutating func crawl(_ result: (outgoing: Data, events: [BandEvent]), pace: Double, from start: Double, to end: Double) throws {
+        events += result.events
+        var waiting = try peer.requests(result.outgoing)
+        var free = start + pace
+        for time in stride(from: start, through: end, by: 1) where outcome == nil {
+            if time >= free, !waiting.isEmpty {
+                for reply in try answer(waiting.removeFirst()) { waiting += try hear(reply, at: time) }
+                free = time + pace
+            }
+            let late = try peer.session.flushFirmware(at: time)
+            events += late.events
+            waiting += try peer.requests(late.outgoing)
         }
     }
 
@@ -181,6 +200,7 @@ struct SimulatedUpdateBand {
             let info = try ProtoFields(bulk.bytes(1))
             transfer = (try info.integer(4), Int(try info.integer(2)), try info.bytes(1))
             memory = Data()
+            offsets = []
             return BandWire.field(1, BandWire.field(1, 1) + BandWire.field(2, 16_000) + BandWire.field(3, 0))
         }
         let chunk = try ProtoFields(bulk.bytes(2))
@@ -188,6 +208,7 @@ struct SimulatedUpdateBand {
         if fault == .refusesChunks { return BandWire.field(3, BandWire.field(2, 1)) }
         let offset = Int(try chunk.integer(2))
         if fault == .drops(offset: offset), !dropped { dropped = true; return nil }
+        if !offsets.insert(offset).inserted { repeats += 1 }
         var bytes = try chunk.bytes(3)
         if fault == .corrupts, offset == 0 { bytes[bytes.startIndex] ^= 1 }
         // A chunk that was lost arrives after the ones behind it.

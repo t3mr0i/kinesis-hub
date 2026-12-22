@@ -177,7 +177,7 @@ struct FirmwareView: View {
             }
             VStack(alignment: .leading, spacing: 7) {
                 SectionLabel(text: "before you start")
-                Text("an update can go wrong and leave your band broken for good. there is no way back to the old version. kinesis has only done this with a simulated band so far.")
+                Text("an update can go wrong and leave your band broken for good. there is no way back to the old version. kinesis has updated only one real band so far.")
                     .font(KinesisType.body).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             }
             if let blocker = firmware.blocker {

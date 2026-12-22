@@ -17,7 +17,7 @@ struct FirmwareOffer: Sendable, Equatable {
     let host: String
 
     /// Build numbers Meta has shown for the versions seen so far.
-    private static let builds: [UInt64: String] = [1_003_366_292: "64", 1_054_928_927: "70"]
+    private static let builds: [UInt64: String] = [1_003_366_292: "64", 1_054_928_927: "70", 1_107_599_527: "75"]
 
     static func name(of version: UInt64, build: String? = nil) -> String {
         (build ?? builds[version]).map { "build \($0)" } ?? "version \(version)"

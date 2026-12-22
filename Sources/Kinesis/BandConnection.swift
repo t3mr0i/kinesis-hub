@@ -99,6 +99,7 @@ final class NativeBandConnection: NSObject, BandConnection,
     private var activity: NSObjectProtocol?
     /// Keeps the Mac from falling asleep in the middle of an update.
     private var updateActivity: NSObjectProtocol?
+    private var updateStep: String?
     private let log = Logger(subsystem: "local.kinesis-hub", category: "bluetooth")
     private let serviceID = CBUUID(string: "FEB8")
     private let psmID = CBUUID(string: "2D41DA7C-82B6-42AA-B34E-E2E01DF8CC1A")
@@ -300,8 +301,16 @@ final class NativeBandConnection: NSObject, BandConnection,
         case .deviceInfo(let info):
             log.notice("Band firmware \(info.version, privacy: .public), revision \(info.revision, privacy: .public)")
         case .firmwareUpdate(let progress):
+            // One line per step, so a transfer that stops shows where.
+            let step = progress.items.last { $0.stage != .waiting }.map { "\($0.kind) \($0.stage)" } ?? "preparing"
+            if step != updateStep {
+                updateStep = step
+                log.notice("Band update: \(step, privacy: .public)")
+            }
             if let outcome = progress.outcome {
-                log.notice("Band update ended: \(String(describing: outcome), privacy: .public)")
+                let sent = progress.items.reduce(0) { $0 + $1.sent }
+                log.notice("Band update ended: \(String(describing: outcome), privacy: .public), \(sent, privacy: .public) bytes sent")
+                updateStep = nil
                 endUpdateActivity()
             }
         default: break

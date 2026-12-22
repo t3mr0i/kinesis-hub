@@ -2,7 +2,7 @@ import Foundation
 
 // The band's own update service, as Meta's phone app uses it. Ported from band-core's `ota.rs`
 // (896kb, MIT, https://gitlab.com/896kb/band-core at c94a5d4), which updated a real band with it.
-// Here it has only run against a simulated band.
+// Here it has updated one real band, from 770435744 to build 75, on the second try.
 
 /// One firmware package, read and checked, with this band's key for it.
 public struct FirmwarePlan: Sendable {
@@ -133,9 +133,15 @@ struct FirmwareJob {
     /// Bytes per chunk, and at most this many chunks in flight. Links dropped with 17 in flight.
     static let chunkSize = 950
     static let maxWindow = 8
-    /// Seconds to wait for a chunk before it is sent again. Whole steps get three times as long.
+    /// Seconds after which a chunk counts as lost, once the band answered one sent after it.
     static let replyTime = 5.0
     static let chunkRetries = 4
+    /// The link delivers everything in order, so silence means the band is busy, and more chunks
+    /// only add to its work. A real one took 3 seconds per chunk for a while. After this long
+    /// without any answer the oldest chunk goes out again, and after `chunkRetries` of those it's over.
+    static let quietTime = 15.0
+    /// Seconds for a whole step, such as checking an item.
+    static let stepTime = 30.0
     /// Meta's app leaves out a models bundle smaller than this.
     static let smallestModels = 10 * 1024
 
@@ -152,12 +158,21 @@ struct FirmwareJob {
         let md5: Data
         var number: UInt64 { kind == .firmware ? 0 : 2 }
     }
-    private struct Chunk { var id: UInt64; var sentAt: Double; var tries: Int }
+    private struct Chunk {
+        /// One per try. A slow band may still answer an earlier one.
+        var ids: [UInt64]
+        var sentAt: Double
+    }
     private struct Transfer {
         let id: UInt64
         var next = 0
         var window = 0
         var pending: [Int: Chunk] = [:]
+        /// When the band last answered a chunk, and the newest request it answered.
+        var heardAt: Double
+        var heard: UInt64 = 0
+        /// Chunks sent again since then only to get an answer.
+        var nudges = 0
     }
 
     let mode: Mode
@@ -211,7 +226,7 @@ struct FirmwareJob {
     }
 
     func owns(_ id: UInt64) -> Bool {
-        waiting?.id == id || transfer?.pending.values.contains { $0.id == id } == true
+        waiting?.id == id || transfer?.pending.values.contains { $0.ids.contains(id) } == true
     }
 
     // MARK: requests
@@ -241,16 +256,16 @@ struct FirmwareJob {
         case .transferInfo:
             // A bulk transfer is its own service, beside the update requests.
             transferIDs += 1
-            transfer = Transfer(id: transferIDs)
+            transfer = Transfer(id: transferIDs, heardAt: time)
             ids += 1
-            waiting = (ids, time + Self.replyTime, step)
+            waiting = (ids, time + Self.stepTime, step)
             let item = items[current]
             return BandWire.field(1, ids) + BandWire.field(9, BandWire.field(1,
                 BandWire.field(1, item.md5) + BandWire.field(2, UInt64(item.data.count))
                 + BandWire.field(3, 1) + BandWire.field(4, transferIDs)))
         }
         ids += 1
-        waiting = (ids, time + Self.replyTime * 3, step)
+        waiting = (ids, time + Self.stepTime, step)
         return BandWire.field(1, ids) + BandWire.field(7, request)
     }
 
@@ -272,7 +287,7 @@ struct FirmwareJob {
         var out: [Data] = []
         while transfer.pending.count < transfer.window, transfer.next < size {
             out.append(chunk(at: transfer.next, of: transfer, ids: &ids))
-            transfer.pending[transfer.next] = Chunk(id: ids, sentAt: time, tries: 0)
+            transfer.pending[transfer.next] = Chunk(ids: [ids], sentAt: time)
             transfer.next = min(transfer.next + Self.chunkSize, size)
         }
         self.transfer = transfer
@@ -380,6 +395,7 @@ struct FirmwareJob {
             guard memory >= Self.chunkSize, offset < UInt64(size) else { return fail(.transferFailed, ids: &ids, at: time) }
             transfer.window = min(Int(clamping: memory) / Self.chunkSize, Self.maxWindow)
             transfer.next = Int(offset)
+            transfer.heardAt = time
             self.transfer = transfer
             return fill(ids: &ids, at: time)
         default:
@@ -388,12 +404,15 @@ struct FirmwareJob {
     }
 
     private mutating func receiveChunk(_ id: UInt64, _ fields: ProtoFields, ids: inout UInt64, at time: Double) -> [Data] {
-        guard let offset = transfer?.pending.first(where: { $0.value.id == id })?.key else { return [] }
+        guard let offset = transfer?.pending.first(where: { $0.value.ids.contains(id) })?.key else { return [] }
         // Field 2 acknowledges the chunk. Field 3 turns it down.
         guard let response = fields.message(10), !response.contains(3), response.contains(2) else {
             return fail(.transferFailed, ids: &ids, at: time)
         }
         transfer?.pending[offset] = nil
+        transfer?.heardAt = time
+        if let heard = transfer?.heard, id > heard { transfer?.heard = id }
+        transfer?.nudges = 0
         if let transfer, transfer.pending.isEmpty, transfer.next >= items[current].data.count {
             self.transfer = nil
             return [ask(.verify, ids: &ids, at: time)]
@@ -415,14 +434,21 @@ struct FirmwareJob {
             default: return fail(.noAnswer, ids: &ids, at: time)
             }
         }
-        guard let transfer else { return [] }
-        var out: [Data] = []
-        for (offset, late) in transfer.pending.sorted(by: { $0.key < $1.key }) where time - late.sentAt >= Self.replyTime {
-            guard late.tries < Self.chunkRetries else { return fail(.noAnswer, ids: &ids, at: time) }
-            out.append(chunk(at: offset, of: transfer, ids: &ids))
-            self.transfer?.pending[offset] = Chunk(id: ids, sentAt: time, tries: late.tries + 1)
+        guard let transfer, waiting == nil, !transfer.pending.isEmpty else { return [] }
+        let pending = transfer.pending.sorted { $0.key < $1.key }
+        // Answers come in order: a later one means the band never got these.
+        var again = pending.filter { ($0.value.ids.last ?? 0) < transfer.heard && time - $0.value.sentAt >= Self.replyTime }
+        guard again.allSatisfy({ $0.value.ids.count <= Self.chunkRetries }) else { return fail(.noAnswer, ids: &ids, at: time) }
+        if again.isEmpty, time - transfer.heardAt >= Self.quietTime * Double(transfer.nudges + 1) {
+            guard transfer.nudges < Self.chunkRetries else { return fail(.noAnswer, ids: &ids, at: time) }
+            self.transfer?.nudges += 1
+            again = [pending[0]]
         }
-        return out
+        return again.map { offset, late in
+            let data = chunk(at: offset, of: transfer, ids: &ids)
+            self.transfer?.pending[offset] = Chunk(ids: late.ids + [ids], sentAt: time)
+            return data
+        }
     }
 
     /// The band closed the service. After commit that can be the restart itself.

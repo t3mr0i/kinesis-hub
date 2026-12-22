@@ -27,7 +27,7 @@ Unter **band** steht, welche Firmware auf dem Band läuft. **check for updates�
 
 Die App lädt das Paket von Meta, prüft es, schickt es ans Band und lässt das Band selbst Metas Signatur prüfen. Danach installiert das Band, startet neu, und die App vergleicht die Version. Das Senden dauert etwa 20 Minuten. Bis zur Installation lässt es sich abbrechen, und das Band bleibt, wie es ist.
 
-**Risiko:** Geht die Installation schief, kann das Band dauerhaft unbrauchbar sein. Zurück auf die alte Version geht es nicht. Bisher ist der Ablauf in dieser App nur mit einem simulierten Band geprüft.
+**Risiko:** Geht die Installation schief, kann das Band dauerhaft unbrauchbar sein. Zurück auf die alte Version geht es nicht. Bisher hat diese App ein echtes Band aktualisiert (auf Build 75, im zweiten Anlauf), alles andere ist nur mit einem simulierten Band geprüft.
 
 Im **developer mode** gibt es dazu **rehearse**: Das Band empfängt und prüft alles und verwirft es dann. Nur der Schlüssel für das Paket bleibt auf dem Band.
 

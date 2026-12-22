@@ -60,12 +60,25 @@ func anUpdateSendsChecksAndInstallsBothItems(newerFirmware: Bool) throws {
     #expect(band.received[0] == plan().firmware)
 }
 
+/// The first try on a real band ended here: it took 3 seconds per chunk, and sending every
+/// chunk again after 5 seconds only gave it more to do.
+@Test func aBusyBandIsWaitedForAndNotFlooded() throws {
+    var band = try SimulatedUpdateBand()
+    try band.crawl(band.peer.session.startFirmwareUpdate(plan(), at: 100), pace: 3, from: 100, to: 500)
+    #expect(band.outcome == .installing && band.installed)
+    #expect(band.repeats == 0)
+    #expect(band.received == [0: plan().firmware, 2: plan().models!])
+}
+
 @Test func aBandThatGoesSilentMidTransferIsGivenUpOnAndNothingInstalls() throws {
     var band = try SimulatedUpdateBand()
     band.fault = .silent(after: 9_500)
     try band.update(plan())
     #expect(band.outcome == nil)
-    try band.wait(from: 101, to: 170)
+    // It may only be busy, so it gets more than a minute.
+    try band.wait(from: 101, to: 160)
+    #expect(band.outcome == nil)
+    try band.wait(from: 161, to: 210)
     #expect(band.outcome == .failed(.noAnswer))
     #expect(!band.installed && !band.log.contains("commit"))
     #expect(!band.peer.session.updatingFirmware)
@@ -149,7 +162,7 @@ func anUpdateSendsChecksAndInstallsBothItems(newerFirmware: Bool) throws {
     try silent.update(plan())
     #expect(silent.outcome == nil)
     #expect(throws: BandProtocolError.self) { try silent.peer.session.cancelFirmwareUpdate(at: 101) }
-    try silent.wait(from: 101, to: 116)
+    try silent.wait(from: 101, to: 131)
     #expect(silent.outcome == .installing && silent.log.last == "commit")
 }
 
