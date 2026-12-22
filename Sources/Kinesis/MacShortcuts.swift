@@ -7,6 +7,9 @@ protocol MacControls {
     var trusted: Bool { get }
     func requestAccess()
     func post(_ action: MacAction) throws
+    /// Presses or lets go of a recorded shortcut. A tap is a press and then a release;
+    /// a hold presses at its start and lets go at its end.
+    func press(_ shortcut: KeyShortcut, down: Bool) throws
     /// Where the pointer is now, in global display points with y growing downward.
     var cursorLocation: CGPoint? { get }
     /// The size of the main display in points.
@@ -21,7 +24,7 @@ protocol MacControls {
 
 @MainActor
 struct MacShortcuts: MacControls {
-    static let shortcutEventTag: Int64 = 0x4B494E45534953
+    nonisolated static let shortcutEventTag: Int64 = 0x4B494E45534953
     var trusted: Bool { CGPreflightPostEventAccess() }
 
     func requestAccess() {
@@ -94,6 +97,102 @@ struct MacShortcuts: MacControls {
         let (down, up) = try Self.events(for: action)
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
+    }
+
+    /// When each shortcut went down, so a quick tap is still held for as long as a real one.
+    private static var pressedAt: [KeyShortcut: Double] = [:]
+    /// A real keypress lasts tens of milliseconds, and its keys go down a moment apart. Apps
+    /// that check whether ⌥ is still held when Space arrives, as dictation apps do, miss a
+    /// shortcut whose keys all go down and up in the same instant.
+    static let keyGap: useconds_t = 12_000
+    static let shortestPress = 0.08
+
+    func press(_ shortcut: KeyShortcut, down: Bool) throws {
+        guard trusted else { throw KinesisError(message: "Allow Kinesis in Accessibility to use Mac controls.") }
+        let now = ProcessInfo.processInfo.systemUptime
+        if !down, let pressed = Self.pressedAt.removeValue(forKey: shortcut) {
+            let wait = Self.shortestPress - (now - pressed)
+            if wait > 0 { usleep(useconds_t(wait * 1_000_000)) }
+        }
+        for (index, event) in try Self.events(for: shortcut, down: down).enumerated() {
+            if index > 0 { usleep(Self.keyGap) }
+            event.post(tap: .cghidEventTap)
+        }
+        if down { Self.pressedAt[shortcut] = ProcessInfo.processInfo.systemUptime }
+    }
+
+    static func flags(_ modifiers: KeyShortcut.Modifiers) -> CGEventFlags {
+        var flags: CGEventFlags = []
+        if modifiers.contains(.control) { flags.insert(.maskControl) }
+        if modifiers.contains(.option) { flags.insert(.maskAlternate) }
+        if modifiers.contains(.shift) { flags.insert(.maskShift) }
+        if modifiers.contains(.command) { flags.insert(.maskCommand) }
+        if modifiers.contains(.function) { flags.insert(.maskSecondaryFn) }
+        return flags
+    }
+
+    /// The bits a real keyboard adds to say which physical modifier key is down, left or
+    /// right. Some shortcut handlers check them, so posted keys carry them too.
+    static func deviceFlags(_ keyCode: UInt16) -> UInt64 {
+        switch keyCode {
+        case 59: 0x1 // left control
+        case 56: 0x2 // left shift
+        case 60: 0x4 // right shift
+        case 55: 0x8 // left command
+        case 54: 0x10 // right command
+        case 58: 0x20 // left option
+        case 61: 0x40 // right option
+        case 62: 0x2000 // right control
+        default: 0
+        }
+    }
+
+    /// The events for pressing a recorded shortcut, or for letting it go. Like fingers on a
+    /// keyboard: modifiers go down one at a time before the key and come up after it, so an
+    /// app that watches modifiers, as a push-to-talk app does, sees them held.
+    static func events(for shortcut: KeyShortcut, down: Bool) throws -> [CGEvent] {
+        // The system's own keyboard state, as a real keyboard updates it. A private source
+        // would keep the modifiers to itself, and global shortcuts such as ⌥Space, which
+        // check what the keyboard is holding, would never see them.
+        guard let source = CGEventSource(stateID: .hidSystemState) else {
+            throw KinesisError(message: "macOS couldn't create the keyboard shortcut")
+        }
+        /// The modifier keys down while an event is posted, as key codes.
+        func flags(_ keys: [UInt16]) -> CGEventFlags {
+            var mask = Self.flags(KeyShortcut.Modifiers(keys.compactMap { KeyShortcut.modifierKeys[$0] }))
+            // Marks the event as typed, not coalesced, as a real keyboard's are.
+            mask.insert(CGEventFlags(rawValue: 0x100))
+            for key in keys { mask.insert(CGEventFlags(rawValue: deviceFlags(key))) }
+            return mask
+        }
+        func key(_ code: UInt16, down: Bool, holding keys: [UInt16], modifierKey: Bool) throws -> CGEvent {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else {
+                throw KinesisError(message: "macOS couldn't create the keyboard shortcut")
+            }
+            if modifierKey { event.type = .flagsChanged }
+            event.flags = flags(keys)
+            event.setIntegerValueField(.eventSourceUserData, value: shortcutEventTag)
+            return event
+        }
+        let modifierCodes = KeyShortcut.Modifiers.ordered.filter { shortcut.heldModifiers.contains($0.modifier) }.map(\.keyCode)
+        var events: [CGEvent] = []
+        var keys: [UInt16] = []
+        if down {
+            for code in modifierCodes {
+                keys.append(code)
+                try events.append(key(code, down: true, holding: keys, modifierKey: true))
+            }
+            if shortcut.isModifierOnly { keys.append(shortcut.keyCode) }
+            try events.append(key(shortcut.keyCode, down: true, holding: keys, modifierKey: shortcut.isModifierOnly))
+        } else {
+            keys = modifierCodes
+            try events.append(key(shortcut.keyCode, down: false, holding: keys, modifierKey: shortcut.isModifierOnly))
+            for code in modifierCodes.reversed() {
+                keys.removeAll { $0 == code }
+                try events.append(key(code, down: false, holding: keys, modifierKey: true))
+            }
+        }
+        return events
     }
 
     static func events(for action: MacAction) throws -> (CGEvent, CGEvent) {

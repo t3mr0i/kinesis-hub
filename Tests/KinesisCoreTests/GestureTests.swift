@@ -136,15 +136,58 @@ private func gesture(_ sequence: Int, time: Double = 100, action: String = "left
     #expect(router.gesture(from: gesture(1, action: "tap", finger: "middle"), now: 100) == .tap(.middleTap))
 }
 
-@Test func aMiddleHoldIsAGestureAndAnIndexHoldIsNot() {
+@Test func eitherFingersHeldPinchIsAGesture() {
     var router = GestureRouter()
     func hold(_ finger: String, sequence: UInt64) -> BandGesture {
         BandGesture(sequence: sequence, timestampUs: sequence, finger: finger, action: "press",
                     derivedAction: "buttonHold", synthetic: false, receivedAt: 100)
     }
     #expect(router.gesture(from: hold("middle", sequence: 1), now: 100) == .tap(.middleHold))
-    // Holding the index finger is the dial, so it never fires an action of its own.
-    #expect(router.gesture(from: hold("index", sequence: 2), now: 100) == nil)
-    #expect(TapGesture.middleHold.label == "Middle hold" && TapGesture.middleHold.finger == "middle")
+    // An index pinch is a gesture too. Whether it acts or turns the dial is the app's setting.
+    #expect(router.gesture(from: hold("index", sequence: 2), now: 100) == .tap(.indexHold))
+    #expect(TapGesture.middleHold.label == "Middle pinch" && TapGesture.middleHold.finger == "middle")
+    #expect(TapGesture.indexHold.finger == "index" && TapGesture.hold("index") == .indexHold && TapGesture.holdRelease("middle") == .middleHoldRelease)
+    #expect(TapGesture.allCases.filter(\.isPinch).count == 4)
     #expect(TapGesture.indexDoubleTap.motion == "double tap" && TapGesture.middleTap.motion == "tap")
+}
+
+@Test func aHoldEndsWithItsOwnReleaseOnce() {
+    var router = GestureRouter()
+    func message(_ sequence: UInt64, action: String, derived: String, finger: String = "middle") -> BandGesture {
+        BandGesture(sequence: sequence, timestampUs: sequence, finger: finger, action: action,
+                    derivedAction: derived, synthetic: false, receivedAt: 100)
+    }
+    // A release with no hold before it is not a gesture.
+    #expect(router.gesture(from: message(1, action: "release", derived: "buttonRelease"), now: 100) == nil)
+    #expect(router.gesture(from: message(2, action: "press", derived: "buttonHold"), now: 100) == .tap(.middleHold))
+    #expect(router.gesture(from: message(3, action: "release", derived: "buttonHoldRelease"), now: 100) == .tap(.middleHoldRelease))
+    // The same release reported again ends nothing.
+    #expect(router.gesture(from: message(4, action: "release", derived: "unknown"), now: 100) == nil)
+    // The index finger's pinch has a release of its own as well.
+    #expect(router.gesture(from: message(5, action: "press", derived: "buttonHold", finger: "index"), now: 100) == .tap(.indexHold))
+    #expect(router.gesture(from: message(6, action: "release", derived: "buttonHoldRelease", finger: "index"), now: 100) == .tap(.indexHoldRelease))
+    #expect(TapGesture.middleHoldRelease.label == "Middle pinch release")
+}
+
+@Test func recordedShortcutsReadLikeMacMenus() throws {
+    let combo = KeyShortcut(keyCode: 40, modifiers: [.command, .control, .option], key: "K")
+    #expect(combo.display == "⌃⌥⌘K")
+    #expect(!combo.isModifierOnly && combo.heldModifiers == combo.modifiers)
+    let rightOption = KeyShortcut(keyCode: 61, modifiers: [.option], key: "right ⌥")
+    #expect(rightOption.isModifierOnly && rightOption.heldModifiers.isEmpty && rightOption.display == "right ⌥")
+    let decoded = try JSONDecoder().decode(KeyShortcut.self, from: JSONEncoder().encode(combo))
+    #expect(decoded == combo)
+    #expect(MacAction.holdShortcut.usesRecordedShortcut && !MacAction.mute.usesRecordedShortcut)
+}
+
+@Test func aNewPinchForgetsAHoldWhoseReleaseWasLost() {
+    var router = GestureRouter()
+    func message(_ sequence: UInt64, action: String, derived: String) -> BandGesture {
+        BandGesture(sequence: sequence, timestampUs: sequence, finger: "middle", action: action,
+                    derivedAction: derived, synthetic: false, receivedAt: 100)
+    }
+    #expect(router.gesture(from: message(1, action: "press", derived: "buttonHold"), now: 100) == .tap(.middleHold))
+    // The hold's release never arrived. A plain tap follows: its release is not a hold release.
+    #expect(router.gesture(from: message(2, action: "press", derived: "buttonPress"), now: 100) == nil)
+    #expect(router.gesture(from: message(3, action: "release", derived: "buttonRelease"), now: 100) == nil)
 }

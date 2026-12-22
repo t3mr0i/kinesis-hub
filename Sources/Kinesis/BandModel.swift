@@ -81,17 +81,49 @@ final class BandModel: ObservableObject {
     private var switchWait: Task<Void, Never>?
     /// Turns handwriting on or off, for a gesture bound to it. Dev builds set it.
     var onToggleHandwriting: (() -> Void)?
-    @Published var tapMappings: [TapGesture: MacAction] = [.indexTap: .none, .indexDoubleTap: .playPause, .middleTap: .none, .middleDoubleTap: .mute, .middleHold: .none] {
+    @Published var tapMappings: [TapGesture: MacAction] = [.indexTap: .none, .indexDoubleTap: .playPause, .middleTap: .none, .middleDoubleTap: .mute,
+                                                           .indexHold: .none, .indexHoldRelease: .none, .middleHold: .none, .middleHoldRelease: .none] {
         didSet {
             defaults.set(Dictionary(uniqueKeysWithValues: tapMappings.map { ($0.key.rawValue, $0.value.rawValue) }), forKey: "tapMappings")
+            // A held shortcut must not outlive the setting that holds it.
+            if let held = heldShortcut, tapMappings[.hold(held.finger)] != .holdShortcut { releaseHeldShortcut() }
         }
     }
+    /// Whether each finger's held pinch acts on its own or turns the dial. The index
+    /// finger turns and the middle finger pinches, unless you change them.
+    @Published var pinchModes: [String: PinchMode] = ["index": .pinchAndTurn, "middle": .pinch] {
+        didSet {
+            defaults.set(pinchModes.mapValues(\.rawValue), forKey: "pinchModes")
+            if let held = heldShortcut, pinchMode(for: held.finger) != .pinch { releaseHeldShortcut() }
+            resetDial()
+        }
+    }
+    /// The shortcuts you recorded, by gesture. A gesture whose action is a recorded
+    /// shortcut looks its keys up here, so changing the action keeps them for later.
+    @Published var recordedShortcuts: [String: KeyShortcut] = [:] {
+        didSet {
+            if let data = try? JSONEncoder().encode(recordedShortcuts) { defaults.set(data, forKey: "recordedShortcuts") }
+            if let held = heldShortcut, recordedShortcuts[Self.shortcutKey(.tap(.hold(held.finger)))] != held.shortcut { releaseHeldShortcut() }
+        }
+    }
+    /// The shortcut a held pinch is holding down, until the pinch lets go.
+    private var heldShortcut: (shortcut: KeyShortcut, finger: String)?
     @Published var dialTarget = DialTarget.volume {
         didSet { defaults.set(dialTarget.rawValue, forKey: "dialTarget"); resetDial() }
     }
     @Published var dialSensitivity = 1.0 {
         didSet { defaults.set(dialSensitivity, forKey: "dialSensitivity"); resetDial() }
     }
+    /// The middle finger's own dial, for when it is set to pinch + turn. The index finger's
+    /// dial is `dialTarget` and `dialSensitivity`.
+    @Published var middleDialTarget = DialTarget.none {
+        didSet { defaults.set(middleDialTarget.rawValue, forKey: "middleDialTarget"); resetDial() }
+    }
+    @Published var middleDialSensitivity = 1.0 {
+        didSet { defaults.set(middleDialSensitivity, forKey: "middleDialSensitivity"); resetDial() }
+    }
+    /// The finger turning the dial now, or that turned it last.
+    @Published private(set) var dialFinger = "index"
     @Published var error: String?
     @Published var developerMode = false {
         didSet {
@@ -360,6 +392,7 @@ final class BandModel: ObservableObject {
     private var automaticStartPending = false
     private var retries = 0
     private let connectionLog = Logger(subsystem: "local.callbacked.kinesis", category: "connection")
+    private let gestureLog = Logger(subsystem: "local.callbacked.kinesis", category: "gestures")
     private var metricsAt = 0.0
     private var maxDeliveryDelay = 0.0
     private var maxInputGap = 0.0
@@ -517,9 +550,21 @@ final class BandModel: ObservableObject {
                 if let tap = TapGesture(rawValue: key), let action = MacAction(rawValue: value) { tapMappings[tap] = action }
             }
         }
+        if let data = defaults.data(forKey: "recordedShortcuts"),
+           let saved = try? JSONDecoder().decode([String: KeyShortcut].self, from: data) {
+            recordedShortcuts = saved
+        }
         if let saved = defaults.string(forKey: "dialTarget"), let target = DialTarget(rawValue: saved) { dialTarget = target }
         let sensitivity = defaults.double(forKey: "dialSensitivity")
         if (0.5...4).contains(sensitivity) { dialSensitivity = sensitivity }
+        if let saved = defaults.dictionary(forKey: "pinchModes") as? [String: String] {
+            for (finger, value) in saved {
+                if ["index", "middle"].contains(finger), let mode = PinchMode(rawValue: value) { pinchModes[finger] = mode }
+            }
+        }
+        if let saved = defaults.string(forKey: "middleDialTarget"), let target = DialTarget(rawValue: saved) { middleDialTarget = target }
+        let middleSensitivity = defaults.double(forKey: "middleDialSensitivity")
+        if (0.5...4).contains(middleSensitivity) { middleDialSensitivity = middleSensitivity }
         refreshIdentity()
         // Observers don't run during init, so apply what they would have.
         loadPointerReach()
@@ -795,6 +840,8 @@ final class BandModel: ObservableObject {
 
     func setAirCursorEnabled(_ enabled: Bool) {
         if !enabled { cancelPointerCalibration(); releaseHeldButton() }
+        // The cursor takes the fingers' pinches, so a held shortcut would never hear its release.
+        if enabled { releaseHeldShortcut() }
         guard !enabled || (canUseAirCursor && pointerCalibration == nil) else { return }
         guard enabled != airCursorEnabled else { return }
         airCursorEnabled = enabled
@@ -947,6 +994,7 @@ final class BandModel: ObservableObject {
     }
 
     private func suspendActions() {
+        releaseHeldShortcut()
         setAirCursorEnabled(false)
         gate.pause()
         resetDial()
@@ -1306,6 +1354,11 @@ final class BandModel: ObservableObject {
         case .dataSeen:
             markDataArrived(at: event.receivedAt)
         case .gesture(let message):
+            // Every gesture message as the band sent it, before any filtering, so a new
+            // gesture can be tried out and its events read back.
+            gestureLog.notice("finger=\(message.finger, privacy: .public) action=\(message.action, privacy: .public) derived=\(message.derivedAction, privacy: .public) synthetic=\(message.synthetic, privacy: .public) seq=\(message.sequence, privacy: .public) delay=\(String(format: "%.3f", now - message.receivedAt), privacy: .public)s")
+            // Any release of the finger holding a shortcut lets go, even one too late to act on.
+            if message.isRelease, !message.synthetic, heldShortcut?.finger == message.finger { releaseHeldShortcut() }
             guard wantsConnection, !sleeping, now - message.receivedAt <= 0.35, now - message.receivedAt >= -0.1 else { return }
             markDataArrived(at: message.receivedAt)
             receivedInput()
@@ -1314,6 +1367,7 @@ final class BandModel: ObservableObject {
             // motion around them. A pinch from seconds ago must not click now.
             if linkIsLate(at: now) {
                 if heldButton?.finger == message.finger { releaseHeldButton() }
+                if heldShortcut?.finger == message.finger { releaseHeldShortcut() }
                 // Forget this finger's pinch too: a dropped release would otherwise swallow the next press.
                 cursorPressedFingers.remove(message.finger)
                 if pinchedFinger == message.finger { pinchedFinger = nil }
@@ -1332,6 +1386,11 @@ final class BandModel: ObservableObject {
                     return
                 }
             }
+            // A fresh pinch means the last one ended, even if its release never arrived.
+            if !message.synthetic, heldShortcut?.finger == message.finger,
+               message.derivedAction == "buttonPress" || (message.action == "press" && message.derivedAction == "unknown") {
+                releaseHeldShortcut()
+            }
             if !message.synthetic, ["index", "middle"].contains(message.finger) {
                 let finger = message.finger
                 let actions = [message.derivedAction, message.action]
@@ -1342,6 +1401,8 @@ final class BandModel: ObservableObject {
                 }
             }
             guard let gesture = router.gesture(from: message, now: now) else { return }
+            // A finger set to pinch + turn is the dial: its held pinch does nothing else.
+            if case .tap(let tap) = gesture, tap.isPinch, pinchMode(for: tap.finger) == .pinchAndTurn { return }
             // The band keeps recognizing gestures while it runs another model, as its
             // handwriting one, though controls are paused. The gesture bound to handwriting
             // still works then, so writing can end the way it started.
@@ -1365,8 +1426,8 @@ final class BandModel: ObservableObject {
                 action = mappings[direction] ?? .none
             case .tap(let tap):
                 lastDirection = nil
-                // Releasing a wrist turn must not also trigger an index-tap assignment.
-                guard tap.finger != "index" || (now - lastDialAction > 0.6 && now - dialEndedAt > 0.7) else { return }
+                // Releasing a wrist turn must not also trigger a tap on the finger that turned.
+                guard tap.finger != dialFinger || (now - lastDialAction > 0.6 && now - dialEndedAt > 0.7) else { return }
                 action = tapMappings[tap] ?? .none
             }
             lastGesture = gesture.label
@@ -1374,14 +1435,35 @@ final class BandModel: ObservableObject {
             gestureCount += 1
             totalGestureCount += 1
             defaults.set(totalGestureCount, forKey: "totalGestureCount")
+            if case .tap(let tap) = gesture, tap.action == "holdrelease" {
+                // Letting go of a held shortcut always goes through, paused or not.
+                if heldShortcut?.finger == tap.finger {
+                    releaseHeldShortcut()
+                    return
+                }
+                // A release follows its hold closely, so it skips the gate's spacing.
+                guard controlsEnabled, action != .none, tapMappings[.hold(tap.finger)] != .holdShortcut,
+                      gate.allowsRelease(eventTime: message.receivedAt, now: now, live: live, trusted: controls.trusted) else {
+                    return
+                }
+                dispatch(action, for: gesture)
+                return
+            }
             guard controlsEnabled, action != .none,
                   gate.allows(eventTime: message.receivedAt, now: now, live: live, trusted: controls.trusted) else {
                 return
             }
-            dispatch(action)
+            dispatch(action, for: gesture)
         case .dialState(let engaged):
             guard !airCursorEnabled, pointerCalibration == nil else { return }
             guard live, pendingHand == nil, abs(now - event.receivedAt) <= 0.35, !linkIsLate(at: now) else { resetDial(); return }
+            if engaged {
+                // Either finger's pinch can arm the band's dial. Only a finger set to
+                // pinch + turn turns it; a plain pinch is left to act on its own.
+                let finger = pinchedFinger ?? "index"
+                guard pinchMode(for: finger) == .pinchAndTurn else { return }
+                dialFinger = finger
+            }
             // A pinch that turned has just ended: the release is not a tap.
             if !engaged && dialTurned { dialEndedAt = now }
             dialTurned = false
@@ -1399,14 +1481,15 @@ final class BandModel: ObservableObject {
             let delta = bandHand == .left ? -rotation : rotation
             dialTurned = true
             dialTurns.send(delta)
-            guard controlsEnabled, dialArmed, dialTarget != .none,
+            let target = turnTarget(for: dialFinger)
+            guard controlsEnabled, dialArmed, target != .none,
                   dialGate.allows(eventTime: event.receivedAt, now: now, live: live, trusted: controls.trusted) else { return }
-            let steps = dialRouter.turn(delta: delta, sensitivity: dialSensitivity, now: now)
+            let steps = dialRouter.turn(delta: delta, sensitivity: turnSensitivity(for: dialFinger), now: now)
             guard steps != 0 else { return }
             lastDialAction = now
             lastGesture = steps > 0 ? "Wrist turn +" : "Wrist turn −"
             lastDirection = nil
-            dispatch(dialTarget.action(increasing: steps > 0), count: abs(steps))
+            dispatch(target.action(increasing: steps > 0), count: abs(steps))
         case .orientation(let timestamp, let values):
             guard let aim = ForearmAim(quaternion: values, axis: ForearmAim.forearmAxis(for: bandHand)) else { return }
             let delay = measureLinkDelay(band: timestamp, host: event.receivedAt)
@@ -1644,6 +1727,7 @@ final class BandModel: ObservableObject {
                 if !linkCongested {
                     linkCongested = true
                     releaseHeldButton()
+                    releaseHeldShortcut()
                     connectionLog.notice("Band data is arriving \(delay, privacy: .public)s late; the radio link is congested")
                 }
                 // Turning the motion streams off and on may clear the band's backlog. It has
@@ -1716,6 +1800,8 @@ final class BandModel: ObservableObject {
     /// Shows the three targets. Pinches aim at them instead of clicking until it ends.
     func beginPointerCalibration() {
         guard canUseAirCursor else { return }
+        // Calibration takes the pinches, so a held shortcut would never hear its release.
+        releaseHeldShortcut()
         setAirCursorEnabled(false)
         pointerCalibrationProblem = nil
         calibrationPinchDown = pinchedFinger != nil
@@ -1906,6 +1992,95 @@ final class BandModel: ObservableObject {
                 enrollmentStage = .failed(error.localizedDescription)
                 connection.stop()
             }
+        }
+    }
+
+    func pinchMode(for finger: String) -> PinchMode {
+        pinchModes[finger] ?? (finger == "index" ? .pinchAndTurn : .pinch)
+    }
+
+    func setPinchMode(_ mode: PinchMode, for finger: String) {
+        pinchModes[finger] = mode
+    }
+
+    /// What a finger's pinch + turn controls, and how far a turn goes.
+    func turnTarget(for finger: String) -> DialTarget {
+        finger == "middle" ? middleDialTarget : dialTarget
+    }
+
+    func setTurnTarget(_ target: DialTarget, for finger: String) {
+        if finger == "middle" { middleDialTarget = target } else { dialTarget = target }
+    }
+
+    func turnSensitivity(for finger: String) -> Double {
+        finger == "middle" ? middleDialSensitivity : dialSensitivity
+    }
+
+    func setTurnSensitivity(_ sensitivity: Double, for finger: String) {
+        if finger == "middle" { middleDialSensitivity = sensitivity } else { dialSensitivity = sensitivity }
+    }
+
+    /// Where a gesture's recorded shortcut is saved.
+    static func shortcutKey(_ gesture: RecognizedGesture) -> String {
+        switch gesture {
+        case .swipe(let direction): "swipe." + direction.rawValue
+        case .tap(let tap): "tap." + tap.rawValue
+        }
+    }
+
+    /// The shortcut recorded for a gesture, if any.
+    func recordedShortcut(for gesture: RecognizedGesture) -> KeyShortcut? {
+        recordedShortcuts[Self.shortcutKey(gesture)]
+    }
+
+    func setRecordedShortcut(_ shortcut: KeyShortcut?, for gesture: RecognizedGesture) {
+        recordedShortcuts[Self.shortcutKey(gesture)] = shortcut
+    }
+
+    /// An action as the app lists it, in lowercase: a recorded shortcut shows its keys as typed.
+    func label(of action: MacAction, for gesture: RecognizedGesture) -> String {
+        guard action.usesRecordedShortcut else { return action.title.lowercased() }
+        guard let shortcut = recordedShortcut(for: gesture) else { return "no shortcut recorded" }
+        return action == .holdShortcut ? "hold " + shortcut.display : shortcut.display
+    }
+
+    /// Lets go of a shortcut a hold is holding. Never leaves one stuck down: this runs when
+    /// the hold ends, when controls pause or the band drops, and when the link falls behind.
+    private func releaseHeldShortcut() {
+        guard let held = heldShortcut else { return }
+        heldShortcut = nil
+        do {
+            try controls.press(held.shortcut, down: false)
+            lastAction = "Released: \(held.shortcut.display)"
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func dispatch(_ action: MacAction, for gesture: RecognizedGesture) {
+        guard action.usesRecordedShortcut else {
+            dispatch(action)
+            return
+        }
+        guard let shortcut = recordedShortcut(for: gesture) else {
+            connectionLog.notice("No shortcut recorded for \(gesture.label, privacy: .public)")
+            lastAction = "No shortcut recorded for \(gesture.label.lowercased())"
+            return
+        }
+        do {
+            if action == .holdShortcut, case .tap(let tap) = gesture, tap.action == "hold" {
+                releaseHeldShortcut()
+                try controls.press(shortcut, down: true)
+                heldShortcut = (shortcut, tap.finger)
+                lastAction = "Holding: \(shortcut.display)"
+                connectionLog.notice("Holding shortcut \(shortcut.display, privacy: .public) for \(gesture.label, privacy: .public)")
+            } else {
+                try controls.press(shortcut, down: true)
+                try controls.press(shortcut, down: false)
+                lastAction = "Sent: \(shortcut.display)"
+                connectionLog.notice("Sent shortcut \(shortcut.display, privacy: .public) for \(gesture.label, privacy: .public)")
+            }
+        } catch {
+            self.error = error.localizedDescription
+            pause()
         }
     }
 
